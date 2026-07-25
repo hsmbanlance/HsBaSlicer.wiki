@@ -58,6 +58,7 @@ Welcome to the HsBaSlicer project wiki. HsBaSlicer is a C++20-based slicing engi
 - [CAD Model Processing](Model-Processing-CAD-Model-Processing)
 - [IModel Interface Abstraction](Model-Processing-IModel-Interface-Abstraction)
 - [Mesh Model Processing](Model-Processing-Mesh-Model-Processing)
+- [Model Preprocessing System](Model-Processing-Model-Preprocessing-System)
 - [Model Processing](Model-Processing-Model-Processing)
 - [Images Path](Path-Generation-Images-Path)
 - [Layers Path](Path-Generation-Layers-Path)

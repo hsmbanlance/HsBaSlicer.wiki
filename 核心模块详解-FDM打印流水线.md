@@ -2,10 +2,10 @@
 
 ## 更新摘要
 **所做更改**
-- 新增了Protobuf配置和结果交换功能，支持跨语言数据序列化
-- 添加了完整的C API转换函数，实现C结构体与Protobuf消息的双向转换
-- 更新了架构设计以反映新的跨语言集成能力
-- 增强了多语言支持的构建配置和安装规则
+- 新增GCodePath类替代PointsPath，支持多固件目标输出（Marlin、RepRap、Klipper）
+- 增强打印机配置系统，包含喷嘴直径、耗材直径、温度控制、回抽参数和速度设置
+- 更新路径生成逻辑，使用GenerateGCodePathV2函数替代原有的GenerateGCodePath
+- 完善C API和模块接口以支持新的固件类型和打印机配置
 
 ## 目录
 1. [简介](#简介)
@@ -22,7 +22,7 @@
 ## 简介
 本项目为面向FDM（熔融沉积成型）的切片与路径生成系统，提供从模型预处理、切片、支撑、填充到G-code路径生成的完整流水线。上层通过C兼容API暴露同步与异步接口，内部基于C++20协程实现分步执行与进度回调，便于集成到桌面或移动端应用。
 
-**更新** 系统现已支持通过Protobuf进行配置和结果的跨语言序列化交换，新增完整的C API转换函数，支持多种编程语言的数据格式互操作。每个Pipeline实例拥有独立的模型池，避免多次运行时的模型名冲突问题，并增强了Lua脚本自定义算法的支持能力。
+**更新** 系统现已支持通过Protobuf进行配置和结果的跨语言序列化交换，新增完整的C API转换函数，支持多种编程语言的数据格式互操作。每个Pipeline实例拥有独立的模型池，避免多次运行时的模型名冲突问题，并增强了Lua脚本自定义算法的支持能力。**最新改进**：路径生成系统已升级为GCodePath类，支持多固件目标输出和增强的打印机配置管理。
 
 ## 项目结构
 整体采用分层模块化设计：
@@ -47,7 +47,7 @@ subgraph "底层模块"
 PRE["preprocess<br/>ModelLoader"]
 SUP["support<br/>FdmSupport + LuaSupport"]
 FIL["2D<br/>PolygonFill + LuaCustomFill"]
-PATH["paths<br/>PointsPath"]
+PATH["paths<br/>GCodePath + PointsPath"]
 SLI["Slice<br/>mesh_slice"]
 end
 DLL --> LIB
@@ -75,7 +75,7 @@ LIB --> SLI
 - 切片接口：按Z高度进行安全/不安全切片
 - 支撑生成：柱状/树状/蜂窝三种模式，支持Lua自定义算法
 - 填充生成：线型/锯齿/高级锯齿及带边框复合填充，支持Lua自定义算法
-- 路径生成：将轮廓、填充、支撑合并为G-point序列并输出G-code
+- **更新** 路径生成：GCodePath类支持多固件目标输出，PointsPath保持向后兼容
 - **新增** Protobuf转换层：提供C结构体与Protobuf消息的双向转换，支持跨语言数据交换
 
 **章节来源**
@@ -84,11 +84,12 @@ LIB --> SLI
 - `mesh_slice.hpp:1-28`
 - `fdm_support.hpp:1-36`
 - `polygon_fill.hpp:1-36`
-- `path_generator.hpp:1-62`
+- `path_generator.hpp:1-74`
+- `gcodepath.hpp:1-83`
 - `pipeline_convert.h:1-124`
 
 ## 架构总览
-下图展示了C API到内部协程流水线的调用链，以及新增的Protobuf转换层在跨语言集成中的作用。
+下图展示了C API到内部协程流水线的调用链，以及新增的GCodePath类和Protobuf转换层在跨语言集成中的作用。
 
 ```mermaid
 sequenceDiagram
@@ -101,7 +102,7 @@ participant Pre as "预处理<br/>ModelLoader(独立实例)"
 participant Slice as "切片<br/>UnSafeSlice"
 participant Sup as "支撑<br/>GenerateAllFdmSupport/LuaSupport"
 participant Fill as "填充<br/>FillWithBorder/LuaCustomFill"
-participant Path as "路径生成<br/>GenerateGCodePath"
+participant Path as "路径生成<br/>GenerateGCodePathV2/GCodePath"
 Note over App,Proto : 跨语言数据交换
 App->>Proto : 构造Protobuf配置
 App->>CAPI : HsBaFdmConfigFromProtoBytes()
@@ -116,8 +117,10 @@ Pipe->>Sup : 可选支撑生成(Lua或内置)
 Sup-->>Pipe : 每层支撑PolygonsD
 Pipe->>Fill : 逐层填充(Lua或内置)
 Fill-->>Pipe : 每层填充PolygonsD
-Pipe->>Path : 合并轮廓/填充/支撑 -> G-code
-Path-->>Pipe : PointsPath
+Pipe->>Path : GenerateGCodePathV2 -> GCodePath
+Path-->>Pipe : GCodePath对象
+Pipe->>Path : ToGCode(firmware)
+Path-->>Pipe : 标准GCode字符串
 Pipe-->>CAPI : InternalResult(成功/失败+耗时)
 CAPI->>Convert : FdmResultToMsg()
 Convert-->>CAPI : Protobuf结果
@@ -329,49 +332,109 @@ O --> R["输出填充多边形"]
 - `PolygonFill.hpp:1-130`
 
 ### 路径生成（LibHsBaSlicer::Path）
-- GenerateGCodePath：将轮廓、填充、支撑合并为G-code点序列
-- PolygonsToGPoints：辅助函数，将多边形转换为GPoint序列
-- PointsPath：保存/序列化G-code
+
+**重大更新** 路径生成系统已全面升级，新增GCodePath类替代传统的PointsPath，支持多固件目标输出。
+
+#### GCodePath类（新增）
+- **继承LayersPath**：保留层数据存储和Lua扩展能力
+- **多固件支持**：支持Marlin、RepRap/RRF、Klipper三种主流固件
+- **增强配置**：包含喷嘴直径、耗材直径、温度控制、回抽参数等完整打印机配置
+- **标准GCode输出**：根据固件类型生成符合规范的GCode头部、层数据和尾部命令
+
+#### 固件类型支持
+- **Marlin**：最常用FDM固件，支持标准M104/M109/M140/M190温度命令
+- **RepRap/RRF**：支持额外风扇控制和显式挤出模式切换
+- **Klipper**：支持压力前馈、速度流量百分比和专用风扇控制
+
+#### 打印机配置参数
+```cpp
+struct GCodePrinterConfig {
+    float nozzle_diameter = 0.4f;       // 喷嘴直径(mm)
+    float filament_diameter = 1.75f;    // 耗材直径(mm)
+    float nozzle_temp = 200.0f;         // 喷嘴温度(°C)
+    float bed_temp = 60.0f;             // 热床温度(°C)
+    float retract_length = 1.0f;        // 回抽长度(mm)
+    float retract_speed = 40.0f;        // 回抽速度(mm/s)
+    float print_speed = 50.0f;          // 打印速度(mm/s)
+    float travel_speed = 100.0f;        // 移动速度(mm/s)
+    float first_layer_speed = 20.0f;    // 首层速度(mm/s)
+    float layer_height = 0.2f;          // 层高(mm)
+    float line_width = 0.4f;            // 线宽(mm)
+    float extrusion_multiplier = 1.0f;  // 挤出倍率
+    bool relative_extrusion = false;    // 相对挤出(M83 vs M82)
+    bool enable_retraction = true;      // 启用回抽
+};
+```
+
+#### GenerateGCodePathV2函数（新增）
+- 替代原有的GenerateGCodePath函数
+- 接受GCodePrinterConfig参数进行打印机配置
+- 返回GCodePath对象而非PointsPath
+- 保持向后兼容性，原函数仍可使用
 
 ```mermaid
 classDiagram
+class GCodePath {
++ToGCode(firmware) string
++SaveGCode(path, firmware) void
++ToGCode(firmware, script) string
++printerConfig() GCodePrinterConfig
+-private :
++GenerateHeader(firmware) string
++GenerateFooter(firmware) string
++GenerateLayerGCode(layer_idx, firmware) string
++CalcExtrusion(segment_length) double
++printer_config_ : GCodePrinterConfig
+}
+class LayersPath {
++push_back(config, polygons) void
++ToString() string
+}
 class PointsPath {
 +push_back(GPoint) void
 +Save(path) void
 +ToString() string
 }
-class LayerPathData {
-+outlines : PolygonsD
-+fills : PolygonsD
-+supports : PolygonsD
-+z_height : float
-}
-class FdmPathConfig {
-+layer_height : float
-+line_width : float
+class GCodePrinterConfig {
++nozzle_diameter : float
++filament_diameter : float
++nozzle_temp : float
++bed_temp : float
++retract_length : float
++retract_speed : float
 +print_speed : float
 +travel_speed : float
++first_layer_speed : float
++layer_height : float
++line_width : float
 +extrusion_multiplier : float
-+units : GCodeUnits
++relative_extrusion : bool
++enable_retraction : bool
 }
-PointsPath <-- LayerPathData : "由...生成"
-PointsPath <-- FdmPathConfig : "使用配置"
+GCodePath --|> LayersPath
+GCodePath --> GCodePrinterConfig
+PointsPath --> FdmPathConfig
 ```
 
 **图表来源**
-- `path_generator.hpp:18-57`
-- `PointsPath.hpp:46-72`
+- `gcodepath.hpp:49-78`
+- `layerspath.hpp:1-50`
+- `pointspath.hpp:46-72`
+- `gcodepath.hpp:27-43`
 
 **章节来源**
-- `path_generator.hpp:1-62`
-- `PointsPath.hpp:1-77`
+- `path_generator.hpp:1-74`
+- `path_generator.cpp:1-113`
+- `gcodepath.hpp:1-83`
+- `gcodepath.cpp:1-377`
+- `pointspath.hpp:1-77`
 
 ### 全流程协程流水线（DllHsBaSlicer）
 - C API：HsBaCreateDefaultConfig/HsBaRunFdmPipeline/HsBaRunFdmPipelineAsync/HsBaFreePipelineResult
 - 协程核心：RunPipelineAsync，分阶段推进并报告进度
 - 内存管理：OwnedCString RAII守卫确保C字符串正确释放
 
-**更新** 流水线现在在每个协程中创建独立的ModelLoader实例，并使用直接的方法调用获取模型信息。
+**更新** 流水线现在在每个协程中创建独立的ModelLoader实例，并使用GenerateGCodePathV2和GCodePath进行路径生成。
 
 ```mermaid
 sequenceDiagram
@@ -382,7 +445,8 @@ participant M as "模型"
 participant S as "切片"
 participant U as "支撑(Lua/内置)"
 participant F as "填充(Lua/内置)"
-participant G as "路径"
+participant G as "路径生成V2"
+participant GP as "GCodePath"
 C->>P : 构建配置并启动协程
 P->>ML : 创建独立实例
 P->>M : GetModel/LoadModel
@@ -390,17 +454,20 @@ P->>M : BoundingBox()/Volume()
 P->>S : UnSafeSlice(z)
 P->>U : GenerateAllFdmSupport(可选)
 P->>F : FillWithBorder(逐层)
-P->>G : GenerateGCodePath(合并)
+P->>G : GenerateGCodePathV2(合并)
+G-->>P : GCodePath对象
+P->>GP : ToGCode(firmware)
+GP-->>P : 标准GCode字符串
 P-->>C : InternalResult(含gcode_content/elapsed_seconds)
 ```
 
 **图表来源**
 - `fdm_pipeline.h:94-141`
-- `fdm_pipeline.cpp:182-292`
+- `fdm_pipeline.cpp:200-410`
 
 **章节来源**
 - `fdm_pipeline.h:1-147`
-- `fdm_pipeline.cpp:1-440`
+- `fdm_pipeline.cpp:1-410`
 
 ### Lua自定义算法支持
 
@@ -440,6 +507,26 @@ Result --> NextLayer["下一层处理"]
 - `my_infill.lua:1-40`
 - `my_support.lua:1-83`
 
+### C API和模块接口更新
+
+**更新** C API和模块接口已适配新的GCodePath系统和固件类型支持。
+
+#### C API更新
+- `HsBaGCodeFirmware_t`枚举：新增HSBA_GCODE_MARLIN、HSBA_GCODE_REPRAP、HSBA_GCODE_KLIPPER
+- `HsBaFdmPipelineConfig_t`结构体：新增打印机配置字段
+- `HsBaFdmConfigDefault()`：初始化新字段默认值
+
+#### 模块接口更新
+- `FdmPipeline::generatePath`：返回类型为`std::unique_ptr<GCodePath>`
+- `FdmPipeline::run`：使用`ToGCode(firmware)`输出GCode
+- 新增类型别名：`GCodeFirmware`、`GCodePrinterConfig`
+
+**章节来源**
+- `pipeline_types.h:46-51`
+- `pipeline_types.h:92-100`
+- `pipeline_types.h:317-357`
+- `hsba_slicer.cppm:429-454`
+
 ## 依赖关系分析
 - LibHsBaSlicer依赖：
   - HsBaSlicerBase/HsBaSlicerUtils/HsBaSlicerMesh/HsBaSlicer2D/HsBaPreprocess/HsBaSupport/HsBaPaths
@@ -458,7 +545,7 @@ Mesh["HsBaSlicerMesh"] --> Lib
 TwoD["HsBaSlicer2D"] --> Lib
 Pre["HsBaPreprocess"] --> Lib
 Sup["HsBaSupport"] --> Lib
-Paths["HsBaPaths"] --> Lib
+Paths["HsBaPaths<br/>+GCodePath"] --> Lib
 CAD["HsBaSlicerCADModel(可选)"] --> Lib
 Convert["convert<br/>Protobuf转换"] --> Dll["DllHsBaSlicer"]
 Proto["proto<br/>Protobuf定义"] --> Convert
@@ -469,11 +556,13 @@ Lib --> Dll
 - `CMakeLists.txt（LibHsBaSlicer）:37-50`
 - `CMakeLists.txt:304-327`
 - `proto/CMakeLists.txt:1-37`
+- `paths/CMakeLists.txt:1-19`
 
 **章节来源**
 - `CMakeLists.txt:304-327`
 - `CMakeLists.txt（LibHsBaSlicer）:1-59`
 - `proto/CMakeLists.txt:1-37`
+- `paths/CMakeLists.txt:1-19`
 
 ## 性能考虑
 - 协程分步执行：避免阻塞主线程，便于UI更新与取消
@@ -482,6 +571,7 @@ Lib --> Dll
 - 数值精度：整数化/反整数化在填充前后进行，注意累积误差
 - **更新** 独立模型池减少了跨Pipeline的内存竞争，提高了并发安全性
 - **新增** Protobuf序列化优化：使用ByteSizeLong预分配缓冲区，避免重复内存分配
+- **新增** GCodePath优化：按需生成固件特定GCode，避免不必要的字符串拼接
 
 [本节为通用指导，无需源码引用]
 
@@ -490,18 +580,20 @@ Lib --> Dll
 - 层高计算异常：当模型高度<=0时返回0层；调整first_layer_height与layer_height
 - 支撑未生成：确认enable_support开关与overhang_angle阈值
 - 填充为空：检查输入多边形是否为空或仅含开放轮廓
-- G-code生成失败：检查LayerPathData中各层数据完整性与单位设置
+- **更新** G-code生成失败：检查LayerPathData中各层数据完整性与单位设置；确认GCodePath配置正确
+- **新增** 固件类型错误：检查GCodeFirmware枚举值是否正确映射
+- **新增** 打印机配置问题：验证喷嘴直径、耗材直径等参数合理性
 - **新增** Protobuf转换失败：检查消息字段映射是否正确；确认版本兼容性
 - **新增** 跨语言集成问题：验证Protobuf定义文件版本；检查字节序和编码格式
 - **新增** Lua脚本错误：检查脚本语法和函数名称；确认全局变量是否正确传递
 
 **章节来源**
 - `fdm_pipeline.cpp:91-131`
-- `fdm_pipeline.cpp:182-292`
+- `fdm_pipeline.cpp:200-410`
 - `pipeline_convert.cpp:23-99`
 
 ## 结论
-本方案以协程为核心，将FDM流水线拆分为清晰阶段，并通过C API提供跨语言集成能力。LibHsBaSlicer作为统一封装层屏蔽底层差异，DllHsBaSlicer负责对外暴露稳定接口。最新改进包括Pipeline独立模型池以避免并发冲突，Lua脚本支持的灵活扩展机制，以及完整的Protobuf转换层实现跨语言数据交换。后续可在支撑/填充阶段引入逐层并行以提升吞吐，同时完善错误码与诊断日志。
+本方案以协程为核心，将FDM流水线拆分为清晰阶段，并通过C API提供跨语言集成能力。LibHsBaSlicer作为统一封装层屏蔽底层差异，DllHsBaSlicer负责对外暴露稳定接口。最新改进包括Pipeline独立模型池以避免并发冲突，Lua脚本支持的灵活扩展机制，完整的Protobuf转换层实现跨语言数据交换，以及**全新的GCodePath系统支持多固件目标输出**。后续可在支撑/填充阶段引入逐层并行以提升吞吐，同时完善错误码与诊断日志。
 
 [本节为总结，无需源码引用]
 
@@ -511,6 +603,8 @@ Lib --> Dll
 - **新增** Protobuf多语言支持：支持C++、Java、Python、PHP等多种语言的代码生成
 - **新增** Lua脚本示例：samples/FDM/scripts/目录下提供填充和支撑的Lua脚本示例
 - **新增** 跨语言集成示例：通过C API转换函数实现不同编程语言间的配置和结果交换
+- **新增** GCodePath固件支持：Marlin、RepRap/RRF、Klipper三种主流固件的标准GCode输出
+- **新增** 打印机配置模板：完整的喷嘴、耗材、温度、回抽等参数配置示例
 
 **章节来源**
 - `README.md:41-194`
@@ -518,3 +612,5 @@ Lib --> Dll
 - `proto/CMakeLists.txt:1-99`
 - `my_infill.lua:1-40`
 - `my_support.lua:1-83`
+- `gcodepath.hpp:1-83`
+- `gcodepath.cpp:1-377`
