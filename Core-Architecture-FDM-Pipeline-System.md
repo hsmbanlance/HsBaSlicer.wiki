@@ -29,6 +29,7 @@ The design emphasizes:
 - Independent model management per pipeline instance to avoid conflicts during concurrent execution.
 - **Updated** Multi-firmware GCode output support with Marlin, RepRap, and Klipper compatibility.
 - **Updated** Enhanced printer configuration system with nozzle, filament, temperature, and retraction parameters.
+- **Updated** Dual path generation system supporting both legacy PointsPath and advanced GCodePath approaches.
 
 [No sources needed since this section summarizes without analyzing specific files]
 

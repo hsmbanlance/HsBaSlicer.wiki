@@ -2,11 +2,11 @@
 
 ## 更新摘要
 **所做更改**   
-- 新增SLS流水线完整的Protobuf支持和转换逻辑
-- 扩展C API接口以支持SLS配置的序列化和反序列化
-- 完善FDM、SLA和SLS三种流水线类型的统一转换架构
-- 增强内存管理功能，新增SLS相关的内存释放函数
-- 更新多语言集成示例，涵盖SLS流水线的跨语言支持
+- 新增文件传输管道完整的Protobuf支持和转换逻辑
+- 扩展C API接口以支持文件传输配置的序列化和反序列化
+- 完善FDM、SLA、SLS和文件传输四种流水线类型的统一转换架构
+- 增强内存管理功能，新增文件传输相关的内存释放函数
+- 更新多语言集成示例，涵盖文件传输流水线的跨语言支持
 
 ## 目录
 1. [引言](#引言)
@@ -25,13 +25,13 @@
 14. [常见序列化错误与调试](#常见序列化错误与调试)
 
 ## 引言
-HsBaSlicer项目采用Protocol Buffers（Protobuf）作为核心数据交换机制，实现跨语言、跨平台的数据序列化与反序列化。该机制支持C++、Python、Java、C#等多种编程语言，确保了切片配置、几何数据、路径信息等关键数据在不同组件间的高效传输。本文档详细阐述了基于Protobuf的数据交换机制，包括核心`.proto`文件的结构定义、HsBaSlicerConverter库的使用、C API接口的调用、Eigen矩阵与Protobuf消息之间的转换函数、CMake构建系统的集成方式、完整的数据交换流程、多语言集成示例、版本兼容性策略、内存管理考虑以及常见的序列化错误和调试建议。
+HsBaSlicer项目采用Protocol Buffers（Protobuf）作为核心数据交换机制，实现跨语言、跨平台的数据序列化与反序列化。该机制支持C++、Python、Java、C#等多种编程语言，确保了切片配置、几何数据、路径信息以及文件传输等关键数据在不同组件间的高效传输。本文档详细阐述了基于Protobuf的数据交换机制，包括核心`.proto`文件的结构定义、HsBaSlicerConverter库的使用、C API接口的调用、Eigen矩阵与Protobuf消息之间的转换函数、CMake构建系统的集成方式、完整的数据交换流程、多语言集成示例、版本兼容性策略、内存管理考虑以及常见的序列化错误和调试建议。
 
-**更新** 新增了SLS（选择性激光烧结）流水线的完整Protobuf支持，实现了FDM、SLA、SLS三种主流3D打印技术的统一数据交换架构。
+**更新** 新增了文件传输流水线的完整Protobuf支持，实现了FDM、SLA、SLS和文件传输四种主流数据处理技术的统一数据交换架构。
 
 ## 核心Proto文件结构
 
-HsBaSlicer项目中的Protobuf数据交换机制围绕一系列核心`.proto`文件构建，这些文件定义了切片参数、几何数据、路径信息等关键数据结构。所有`.proto`文件均遵循`proto3`语法，并位于`proto/`目录下，通过`HsbaProto`包进行组织。
+HsBaSlicer项目中的Protobuf数据交换机制围绕一系列核心`.proto`文件构建，这些文件定义了切片参数、几何数据、路径信息以及文件传输等关键数据结构。所有`.proto`文件均遵循`proto3`语法，并位于`proto/`目录下，通过`HsbaProto`包进行组织。
 
 ```mermaid
 graph TD
@@ -44,6 +44,7 @@ F --> |import| C
 G[base_config.proto] --> H[fdm_pipeline.proto]
 G --> I[sla_pipeline.proto]
 G --> J[sls_pipeline.proto]
+K[file_transfer_pipeline.proto] --> L[基础类型]
 subgraph "基础类型"
 B
 C
@@ -52,6 +53,7 @@ subgraph "管道配置"
 H
 I
 J
+K
 end
 subgraph "几何数据"
 A
@@ -66,6 +68,7 @@ end
 - `path.proto`
 - `mesh.proto:5-6`
 - `sls_pipeline.proto:1-33`
+- `file_transfer_pipeline.proto:1-21`
 
 **章节来源**
 - `slice_config.proto:1-27`
@@ -73,6 +76,7 @@ end
 - `vector.proto:1-24`
 - `point.proto:1-16`
 - `sls_pipeline.proto:1-33`
+- `file_transfer_pipeline.proto:1-21`
 
 ## 几何数据序列化
 
@@ -85,34 +89,34 @@ end
 ```mermaid
 classDiagram
 class msg_vector2 {
-+float x
-+float y
+    +float x
+    +float y
 }
 class msg_vector3 {
-+float x
-+float y
-+float z
+    +float x
+    +float y
+    +float z
 }
 class msg_vector4 {
-+float x
-+float y
-+float z
-+float w
+    +float x
+    +float y
+    +float z
+    +float w
 }
 class msg_point2 {
-+float x
-+float y
+    +float x
+    +float y
 }
 class msg_point3 {
-+float x
-+float y
-+float z
+    +float x
+    +float y
+    +float z
 }
-note right of msg_vector2 : "二维向量"
-note right of msg_vector3 : "三维向量"
-note right of msg_vector4 : "四维向量含齐次坐标"
-note right of msg_point2 : "二维点"
-note right of msg_point3 : "三维点"
+note right of msg_vector2: "二维向量"
+note right of msg_vector3: "三维向量"
+note right of msg_vector4: "四维向量含齐次坐标"
+note right of msg_point2: "二维点"
+note right of msg_point3: "三维点"
 ```
 
 **图表来源**
@@ -262,10 +266,12 @@ subgraph "支持的流水线类型"
 N[FDM]
 O[SLA]
 P[SLS]
+Q[文件传输]
 end
 J --> N
 J --> O
 J --> P
+J --> Q
 ```
 
 **图表来源**
@@ -288,12 +294,13 @@ J --> P
 - 路径转换：`MsgPath2Eigen`
 
 #### 管道配置转换
-提供完整的FDM、SLA和SLS管道配置的序列化/反序列化功能：
+提供完整的FDM、SLA、SLS和文件传输管道配置的序列化/反序列化功能：
 - FDM配置：`FdmConfigToMsg`、`MsgToFdmConfig`
 - SLA配置：`SlaConfigToMsg`、`MsgToSlaConfig`
 - SLS配置：`SlsConfigToMsg`、`MsgToSlsConfig`
+- 文件传输配置：`FileTransferConfigToMsg`、`MsgToFileTransferConfig`
 
-**更新** 新增了SLS流水线的完整转换支持，实现了三种主流3D打印技术（FDM、SLA、SLS）的统一转换架构。
+**更新** 新增了文件传输流水线的完整转换支持，实现了四种主流数据处理技术（FDM、SLA、SLS、文件传输）的统一转换架构。
 
 **章节来源**
 - `CMakeLists.txt:1-18`
@@ -304,7 +311,7 @@ J --> P
 
 ## C API接口
 
-HsBaSlicer提供了完整的C API接口，使得非C++语言能够方便地使用切片功能。这些接口主要位于`DllHsBaSlicer`模块中。
+HsBaSlicer提供了完整的C API接口，使得非C++语言能够方便地使用切片功能和文件传输功能。这些接口主要位于`DllHsBaSlicer`模块中。
 
 ### FDM管道配置API
 
@@ -336,6 +343,8 @@ CAPI-->>Client : 返回字节数组
 - `HsBaSlaConfigToProtoBytes`: 将SLA配置序列化为Protobuf字节流
 - `HsBaSlsConfigFromProtoBytes`: 从Protobuf字节流解析SLS配置
 - `HsBaSlsConfigToProtoBytes`: 将SLS配置序列化为Protobuf字节流
+- `HsBaFileTransferConfigFromProtoBytes`: 从Protobuf字节流解析文件传输配置
+- `HsBaFileTransferConfigToProtoBytes`: 将文件传输配置序列化为Protobuf字节流
 
 #### 结果处理函数
 - `HsBaFdmResultFromProtoBytes`: 从Protobuf字节流解析FDM结果
@@ -344,21 +353,26 @@ CAPI-->>Client : 返回字节数组
 - `HsBaSlaResultToProtoBytes`: 将SLA结果序列化为Protobuf字节流
 - `HsBaSlsResultFromProtoBytes`: 从Protobuf字节流解析SLS结果
 - `HsBaSlsResultToProtoBytes`: 将SLS结果序列化为Protobuf字节流
+- `HsBaFileTransferResultFromProtoBytes`: 从Protobuf字节流解析文件传输结果
+- `HsBaFileTransferResultToProtoBytes`: 将文件传输结果序列化为Protobuf字节流
 
 #### 内存管理函数
 - `HsBaFreeFdmConfigStrings`: 释放FDM配置中的动态内存
 - `HsBaFreeSlaConfigStrings`: 释放SLA配置中的动态内存
 - `HsBaFreeSlsConfigStrings`: 释放SLS配置中的动态内存
+- `HsBaFreeFileTransferConfigStrings`: 释放文件传输配置中的动态内存
 - `HsBaFreePipelineResult`: 释放管道结果中的动态内存
 - `HsBaFreeSlsPipelineResult`: 释放SLS管道结果中的动态内存
+- `HsBaFreeFileTransferPipelineResult`: 释放文件传输管道结果中的动态内存
 
-**更新** 新增了SLS流水线的完整C API支持，包括配置和结果的序列化和反序列化功能，以及相应的内存管理函数。
+**更新** 新增了文件传输流水线的完整C API支持，包括配置和结果的序列化和反序列化功能，以及相应的内存管理函数。
 
 **章节来源**
 - `pipeline_convert.h:21-169`
 - `pipeline_convert.cpp:23-236`
 - `fdm_pipeline.h:35-156`
 - `sls_pipeline.h:36-59`
+- `file_transfer_pipeline.h:1-62`
 
 ## Eigen与Protobuf转换
 
@@ -510,7 +524,7 @@ target_link_libraries(HsBaSlicerConverter PUBLIC Eigen3::Eigen HsBaSlicerProto
 
 这确保了转换函数可以访问Eigen库的头文件和Protobuf生成的代码。
 
-**更新** 转换模块现在支持FDM、SLA、SLS三种流水线类型的完整转换功能。
+**更新** 转换模块现在支持FDM、SLA、SLS和文件传输四种流水线类型的完整转换功能。
 
 **章节来源**
 - `CMakeLists.txt:1-19`
@@ -519,35 +533,29 @@ target_link_libraries(HsBaSlicerConverter PUBLIC Eigen3::Eigen HsBaSlicerProto
 
 虽然CMake自动化了构建过程，但手动调用`protoc`的命令示例如下：
 ```bash
-protoc --proto_path=proto/ --cpp_out=generated_cpp/ proto/sls_pipeline.proto
+protoc --proto_path=proto/ --cpp_out=generated_cpp/ proto/file_transfer_pipeline.proto
 ```
 此命令会从`proto/`目录查找`.proto`文件，并将生成的C++代码输出到`generated_cpp/`目录。
 
 ## 完整数据交换流程
 
-以下是一个从C++程序生成SLS切片配置并传递给Python客户端的完整数据交换流程。
+以下是一个从C++程序生成文件传输配置并传递给Python客户端的完整数据交换流程。
 
 ### C++端（序列化）
 
-1. **创建并填充消息**: 在C++程序中，创建一个`sls_pipe_config`对象，并设置其字段。
+1. **创建并填充消息**: 在C++程序中，创建一个`file_transfer_pipe_config`对象，并设置其字段。
 2. **序列化为字节流**: 调用`SerializeToString()`方法将Protobuf消息序列化为一个`std::string`字节流。
 3. **传输**: 通过网络套接字发送或写入文件。
 
 ```cpp
-// SLS配置示例
-HsbaProto::sls_pipe_config config;
-config.set_sls_pipe_config_model_name("stanford_bunny");
-config.set_sls_pipe_config_model_path("models/stanford_bunny.stl");
-config.set_sls_pipe_config_layer_height(0.1f);
-config.set_sls_pipe_config_first_layer_height(0.15f);
-config.set_sls_pipe_config_laser_power(30.0f);
-config.set_sls_pipe_config_scan_speed(2000.0f);
-config.set_sls_pipe_config_hatch_spacing(0.15f);
-config.set_sls_pipe_config_hatch_rotation(90.0f);
-config.set_sls_pipe_config_bed_temperature(180.0f);
-config.set_sls_pipe_config_export_lua_script("scripts/my_sls_export.lua");
-config.set_sls_pipe_config_export_lua_func("export_sls");
-config.set_sls_pipe_config_output_path("output/sls_result.zip");
+// 文件传输配置示例
+HsbaProto::file_transfer_pipe_config config;
+config.set_file_transfer_config_host("192.168.1.100");
+config.set_file_transfer_config_port("8080");
+config.set_file_transfer_config_pool_size(4);
+config.add_file_transfer_config_file_paths("/path/to/file1.stl");
+config.add_file_transfer_config_file_paths("/path/to/file2.stl");
+config.add_file_transfer_config_file_paths("/path/to/file3.stl");
 
 std::string serialized_data;
 config.SerializeToString(&serialized_data);
@@ -563,20 +571,22 @@ config.SerializeToString(&serialized_data);
 
 ```python
 # Python伪代码示例
-import sls_pipeline_pb2
+import file_transfer_pipeline_pb2
 
-config = sls_pipeline_pb2.sls_pipe_config()
+config = file_transfer_pipeline_pb2.file_transfer_pipe_config()
 config.ParseFromString(serialized_data)
 
-print(f"模型名称: {config.sls_pipe_config_model_name}")
-print(f"层厚: {config.sls_pipe_config_layer_height} mm")
-print(f"激光功率: {config.sls_pipe_config_laser_power} W")
-print(f"扫描速度: {config.sls_pipe_config_scan_speed} mm/s")
+print(f"主机地址: {config.file_transfer_config_host}")
+print(f"端口号: {config.file_transfer_config_port}")
+print(f"连接池大小: {config.file_transfer_config_pool_size}")
+print(f"文件数量: {len(config.file_transfer_config_file_paths)}")
+for i, path in enumerate(config.file_transfer_config_file_paths):
+    print(f"  文件{i+1}: {path}")
 ```
 
-此流程展示了Protobuf如何实现跨语言的数据交换，C++生成的SLS配置数据可以被Python无缝读取。
+此流程展示了Protobuf如何实现跨语言的数据交换，C++生成的文件传输配置数据可以被Python无缝读取。
 
-**更新** 新增了SLS流水线的完整数据交换流程示例，展示了激光参数、粉末床温度等SLS特有参数的序列化传输。
+**更新** 新增了文件传输流水线的完整数据交换流程示例，展示了远程主机连接、文件列表管理等文件传输特有功能的序列化传输。
 
 ## 多语言集成示例
 
@@ -586,12 +596,14 @@ HsBaSlicer的Protobuf数据交换机制支持多种编程语言的集成。
 
 ```java
 // Java伪代码示例
-import com.hsmbanlance.hsbaslicer.proto.SlsPipeline;
+import com.hsmbanlance.hsbaslicer.proto.FileTransferPipeline;
 
-SlsPipeline.SlsPipeConfig config = SlsPipeline.SlsPipeConfig.newBuilder()
-    .setSlsPipeConfigModelName("stanford_bunny")
-    .setSlsPipeConfigLayerHeight(0.1f)
-    .setSlsPipeConfigLaserPower(30.0f)
+FileTransferPipeline.FileTransferPipeConfig config = FileTransferPipeline.FileTransferPipeConfig.newBuilder()
+    .setFileTransferConfigHost("192.168.1.100")
+    .setFileTransferConfigPort("8080")
+    .setFileTransferConfigPoolSize(4)
+    .addFileTransferConfigFilePaths("/path/to/file1.stl")
+    .addFileTransferConfigFilePaths("/path/to/file2.stl")
     .build();
 
 byte[] data = config.toByteArray();
@@ -604,12 +616,14 @@ byte[] data = config.toByteArray();
 // C#伪代码示例
 using HsbaProto;
 
-var config = new SlsPipeConfig
+var config = new FileTransferPipeConfig
 {
-    SlsPipeConfigModelName = "stanford_bunny",
-    SlsPipeConfigLayerHeight = 0.1f,
-    SlsPipeConfigLaserPower = 30.0f
+    FileTransferConfigHost = "192.168.1.100",
+    FileTransferConfigPort = "8080",
+    FileTransferConfigPoolSize = 4,
 };
+config.FileTransferConfigFilePaths.Add("/path/to/file1.stl");
+config.FileTransferConfigFilePaths.Add("/path/to/file2.stl");
 
 byte[] data = config.ToByteArray();
 // 发送或保存data
@@ -621,21 +635,22 @@ byte[] data = config.ToByteArray();
 // JavaScript伪代码示例
 const protobuf = require('protobufjs');
 
-protobuf.load('sls_pipeline.proto', function(err, root) {
-    const SlsPipeConfig = root.lookupType('HsbaProto.sls_pipe_config');
+protobuf.load('file_transfer_pipeline.proto', function(err, root) {
+    const FileTransferPipeConfig = root.lookupType('HsbaProto.file_transfer_pipe_config');
     
-    const config = SlsPipeConfig.create({
-        sls_pipe_config_model_name: "stanford_bunny",
-        sls_pipe_config_layer_height: 0.1,
-        sls_pipe_config_laser_power: 30.0
+    const config = FileTransferPipeConfig.create({
+        file_transfer_config_host: "192.168.1.100",
+        file_transfer_config_port: "8080",
+        file_transfer_config_pool_size: 4,
+        file_transfer_config_file_paths: ["/path/to/file1.stl", "/path/to/file2.stl"]
     });
     
-    const buffer = SlsPipeConfig.encode(config).finish();
+    const buffer = FileTransferPipeConfig.encode(config).finish();
     // 发送或保存buffer
 });
 ```
 
-**更新** 新增了SLS流水线的多语言集成示例，展示了跨语言的SLS配置数据传输。
+**更新** 新增了文件传输流水线的多语言集成示例，展示了跨语言的文件传输配置数据传输。
 
 **章节来源**
 - `CMakeLists.txt:42-120`
@@ -666,8 +681,8 @@ C API函数使用标准的`malloc`函数分配内存，调用方负责释放这�
 
 ### 内存释放函数
 
-- **配置内存释放**: `HsBaFreeFdmConfigStrings`、`HsBaFreeSlaConfigStrings`和`HsBaFreeSlsConfigStrings`函数用于释放配置结构体中的动态字符串字段
-- **结果内存释放**: `HsBaFreePipelineResult`和`HsBaFreeSlsPipelineResult`函数用于释放管道结果中的动态内存
+- **配置内存释放**: `HsBaFreeFdmConfigStrings`、`HsBaFreeSlaConfigStrings`、`HsBaFreeSlsConfigStrings`和`HsBaFreeFileTransferConfigStrings`函数用于释放配置结构体中的动态字符串字段
+- **结果内存释放**: `HsBaFreePipelineResult`、`HsBaFreeSlsPipelineResult`和`HsBaFreeFileTransferPipelineResult`函数用于释放管道结果中的动态内存
 
 ### 内存泄漏防护
 
@@ -692,11 +707,11 @@ D --> H[错误处理]
 3. **空指针检查**: 在使用前检查指针是否为NULL
 4. **异常安全**: 在C++代码中使用RAII模式管理内存
 
-**更新** 新增了SLS流水线的内存管理支持，包括`HsBaFreeSlsConfigStrings`和`HsBaFreeSlsPipelineResult`函数。
+**更新** 新增了文件传输流水线的内存管理支持，包括`HsBaFreeFileTransferConfigStrings`和`HsBaFreeFileTransferPipelineResult`函数。
 
 **章节来源**
 - `pipeline_convert.cpp:183-236`
-- `sls_pipeline.cpp:309-315`
+- `file_transfer_pipeline.cpp:183-188`
 
 ## 常见序列化错误与调试
 
@@ -718,17 +733,18 @@ D --> H[错误处理]
 
 在C API调用中，忘记释放动态分配的内存会导致内存泄漏。**调试建议**: 使用内存分析工具（如Valgrind、Visual Studio Debugger）检测内存泄漏，确保所有分配的内存都被正确释放。
 
-### SLS特定错误
+### 文件传输特定错误
 
-SLS流水线特有的错误包括：
-- **Lua脚本路径错误**: 确保`export_lua_script`字段指向有效的Lua脚本文件
-- **激光参数范围检查**: 验证激光功率、扫描速度等参数是否在设备允许范围内
-- **粉末床温度设置**: 确保`bed_temperature`参数符合材料要求
+文件传输流水线特有的错误包括：
+- **网络连接失败**: 确保`host`和`port`字段指向有效的远程服务地址
+- **文件路径无效**: 验证`file_paths`数组中的所有文件路径是否存在且可访问
+- **连接池配置不当**: 确保`pool_size`参数在有效范围内（1-16）
+- **权限问题**: 检查进程是否有足够的权限访问指定的文件路径
 
-**更新** 新增了SLS流水线的特定错误处理和调试建议。
+**更新** 新增了文件传输流水线的特定错误处理和调试建议。
 
 **章节来源**
 - `Msg2Eigen.cpp:28-33`
 - `error.hpp:32-37`
 - `pipeline_convert.cpp:183-236`
-- `sls_pipeline.cpp:309-315`
+- `file_transfer_pipeline.cpp:183-188`
