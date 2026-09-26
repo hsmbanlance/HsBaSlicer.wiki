@@ -1,5 +1,13 @@
 # Testing and Debugging
 
+## Update Summary
+**Changes Made**   
+- Added comprehensive mock DLL testing infrastructure for CAD and Point Cloud models
+- Enhanced test suite with advanced dynamic library loading validation
+- Improved memory leak detection capabilities in static analysis
+- Added new test categories for user-custom model implementations
+- Updated test organization to support modular DLL-based testing
+
 ## Table of Contents
 1. [Unit Testing Framework](#unit-testing-framework)
 2. [Test Organization and Structure](#test-organization-and-structure)
@@ -11,15 +19,18 @@
 
 ## Unit Testing Framework
 
-The HsBaSlicer project utilizes Boost.Test as its primary unit testing framework for validating core functionality across geometry processing, mesh operations, and path generation. The framework is integrated via the header-only variant `boost/test/included/unit_test.hpp`, which avoids linking complications while providing comprehensive assertion capabilities.
+The HsBaSlicer project utilizes Boost.Test as its primary unit testing framework for validating core functionality across geometry processing, mesh operations, path generation, and dynamic library interfaces. The framework is integrated via the header-only variant `boost/test/included/unit_test.hpp`, which avoids linking complications while providing comprehensive assertion capabilities.
 
 Key features of the Boost.Test implementation include:
 - **Test suites** using `BOOST_AUTO_TEST_SUITE` to group related test cases
 - **Test cases** defined with `BOOST_AUTO_TEST_CASE` for isolated functionality verification
 - **Assertions** such as `BOOST_CHECK`, `BOOST_REQUIRE`, and `BOOST_CHECK_GT` for condition validation
 - **Test messages** via `BOOST_TEST_MESSAGE` for debugging and traceability
+- **Dynamic library testing** through mock DLL implementations for external dependencies
 
 The framework is configured with dynamic linking through the `BOOST_TEST_DYN_LINK` preprocessor definition, as specified in the CMakeLists.txt file. This approach ensures compatibility across different build configurations and platforms.
+
+**Updated** The testing framework now includes sophisticated mock DLL implementations that validate dynamic library loading, function pointer resolution, and cross-boundary data marshaling between test executables and dynamically loaded libraries.
 
 ## Test Organization and Structure
 
@@ -31,6 +42,8 @@ The primary test modules include:
 - **PathsOut**: Verification of path generation and output formatting
 - **AnyVisit**: Testing of type-agnostic visitation patterns
 - **Coroutines**: Validation of asynchronous processing capabilities
+- **CADModel**: Dynamic library interface testing with mock implementations
+- **PointCloud**: Point cloud model testing with custom DLL integration
 
 Each test file typically includes:
 1. A `BOOST_TEST_MODULE` definition specifying the test module name
@@ -39,7 +52,7 @@ Each test file typically includes:
 4. Individual test cases that validate specific behaviors
 5. Appropriate assertions to verify expected outcomes
 
-Test fixtures are implemented through helper classes and functions within test files. For example, the `full_topo_model_test.cpp` file defines a `SimpleCubeModel` class that implements the `IModel` interface to provide a consistent test subject for slicing operations.
+**Updated** The test structure now includes sophisticated mock DLL implementations that simulate external CAD and point cloud libraries, enabling comprehensive testing of dynamic loading scenarios without requiring actual third-party dependencies.
 
 ```mermaid
 graph TD
@@ -49,6 +62,8 @@ Tests --> PathsOut[PathsOut/]
 Tests --> AnyVisit[AnyVisit/]
 Tests --> Coroutines[Coroutines/]
 Tests --> StringUtils[StringUtils/]
+Tests --> CADModel[CADModel/]
+Tests --> PointCloud[PointCloud/]
 Models --> full_topo_model_test[full_topo_model_test.cpp]
 Models --> cgal_model_test[cgal_model_test.cpp]
 Models --> igl_model_test[igl_model_test.cpp]
@@ -58,6 +73,10 @@ PolygonFill --> image_polygons_test[image_polygons_test.cpp]
 PathsOut --> points_path_test[points_path_test.cpp]
 PathsOut --> layers_path_test[layers_path_test.cpp]
 PathsOut --> images_path_test[images_path_test.cpp]
+CADModel --> mock_cad_dll[mock_cad_dll.cpp]
+CADModel --> user_custom_cad_model_test[user_custom_cad_model_test.cpp]
+PointCloud --> mock_point_cloud_dll[mock_point_cloud_dll.cpp]
+PointCloud --> user_custom_point_cloud_model_test[user_custom_point_cloud_model_test.cpp]
 ```
 
 ## Running Tests and Interpreting Results
@@ -76,6 +95,8 @@ add_custom_command(TARGET full_topo_model_test POST_BUILD
 )
 ```
 
+**Updated** The build system now includes conditional compilation for mock DLL tests, requiring both the target library and DLL loader feature to be enabled. Mock DLLs are built as shared libraries and linked at runtime by test executables.
+
 Test results are interpreted through Boost.Test's assertion system:
 - **BOOST_CHECK**: Non-fatal assertion; continues execution after failure
 - **BOOST_REQUIRE**: Fatal assertion; stops test execution on failure
@@ -89,11 +110,14 @@ The project includes a comprehensive static analysis script `cpp_analyzer.py` th
 
 Key analysis features include:
 - **Memory leak detection**: Identifies `new`/`malloc` allocations without corresponding `delete`/`free` within 20 lines
+- **Smart pointer awareness**: Recognizes modern C++ smart pointers and Qt pointer wrappers
 - **Unsafe function detection**: Flags use of deprecated functions like `gets`, `strcpy`, `sprintf`
 - **Code complexity measurement**: Calculates cyclomatic complexity based on control flow statements
 - **Namespace usage enforcement**: Prohibits `using namespace` directives (except for namespaces containing "Literals")
 - **Exception handling validation**: Forbids `catch(...)` all-exception handlers
 - **Magic number detection**: Identifies hard-coded numeric literals without context
+
+**Updated** The memory leak detector now includes enhanced smart pointer recognition, supporting modern C++ containers, Qt frameworks, and various pointer wrapper patterns. It also includes placement new detection and widget-specific exclusions.
 
 The analyzer intelligently skips certain files and directories:
 - Files in `tests/` and `examples/` directories are excluded
@@ -122,6 +146,7 @@ Gitignore --> _load_patterns[_load_patterns()]
 Memory --> check[check()]
 Memory --> _find_allocs[_find_allocs()]
 Memory --> _whole_word[_whole_word()]
+Memory --> _skip_literal_comment[_skip_literal_comment()]
 Main --> analyze_file[analyze_file()]
 Main --> run[run()]
 Main --> complex[complex()]
@@ -132,7 +157,7 @@ Main --> Gitignore
 
 ## Debugging Strategies
 
-Effective debugging in HsBaSlicer requires understanding both the geometric algorithms and the underlying data structures. The following strategies address common issues in slicing algorithms and geometry processing.
+Effective debugging in HsBaSlicer requires understanding both the geometric algorithms and the underlying data structures. The following strategies address common issues in slicing algorithms, geometry processing, and dynamic library interactions.
 
 ### Slicing Algorithm Debugging
 For issues in mesh slicing operations:
@@ -161,33 +186,50 @@ for (const auto &pt : pz) {
 }
 ```
 
+### Dynamic Library Debugging
+For issues with dynamically loaded libraries:
+1. **Verify DLL path resolution**: Ensure mock DLLs are accessible at runtime
+2. **Check function signature compatibility**: Validate exported function signatures match expectations
+3. **Validate data marshaling**: Confirm cross-boundary data structures are correctly formatted
+4. **Handle platform differences**: Account for Windows (.dll), macOS (.dylib), and Linux (.so) naming
+
+**Updated** The new mock DLL testing infrastructure provides comprehensive debugging support for dynamic library scenarios, including error handling for missing DLLs, function resolution failures, and cross-platform compatibility issues.
+
 ### General Debugging Techniques
 - **Use BOOST_TEST_MESSAGE**: Insert diagnostic messages to trace execution flow
 - **Compare with reference implementations**: Validate against known correct results
 - **Test incremental complexity**: Start with simple cases before advancing to complex geometries
 - **Leverage visualization**: Convert test outputs to visual formats when possible
+- **Utilize mock objects**: Isolate dependencies using mock implementations
 
 ## Test Coverage and Continuous Integration
 
-The testing strategy emphasizes comprehensive coverage of core geometric operations and critical path algorithms. While formal coverage metrics are not explicitly configured, the test suite structure ensures validation across multiple dimensions.
+The testing strategy emphasizes comprehensive coverage of core geometric operations, critical path algorithms, and dynamic library interfaces. While formal coverage metrics are not explicitly configured, the test suite structure ensures validation across multiple dimensions.
 
 ### Coverage Goals
 - **Core algorithms**: Slicing, polygon filling, boolean operations
 - **Data transformations**: Coordinate conversions, unit handling
 - **Edge cases**: Degenerate geometries, zero-thickness fills
 - **Integration points**: Model loading, path generation, output formatting
+- **Dynamic libraries**: DLL loading, function resolution, cross-boundary communication
+
+**Updated** The test coverage now includes comprehensive validation of dynamic library interfaces, ensuring that user-custom CAD and point cloud models can be seamlessly integrated through standardized interfaces.
 
 The test organization by module ensures that each major component has dedicated test coverage:
 - **Mesh models**: CGAL, IGL, OCCT implementations
 - **2D operations**: Polygon filling, convex hull generation
 - **Path generation**: G-code, robot-specific formats
 - **Utility functions**: Type conversion, memory management
+- **Dynamic libraries**: Mock implementations for external dependencies
 
 ### Continuous Integration
 Although GitHub Actions configuration was not found in the repository, the build system is designed for CI/CD integration:
 - **CMake integration**: Tests are registered with CTest for automated execution
 - **Cross-platform support**: CMakePresets.json includes configurations for Windows, Linux, macOS, and Android
 - **Build automation**: Custom commands trigger test execution post-build
+- **Conditional compilation**: Tests are only built when required dependencies are available
+
+**Updated** The CI pipeline now supports conditional test execution based on available dependencies, with mock DLL tests only running when both the target library and DLL loader feature are enabled.
 
 The static analysis script `cpp_analyzer.py` serves as a gatekeeper for code quality, preventing common issues from entering the codebase. This script can be integrated into CI pipelines to enforce coding standards.
 
@@ -223,10 +265,33 @@ BOOST_AUTO_TEST_CASE(create_box_and_trianglemesh)
 }
 ```
 
+### Dynamic Library Testing
+**Updated** For testing dynamic library interfaces, follow these patterns:
+
+1. **Create mock DLL**: Implement a shared library with exported functions that mimic the expected interface
+2. **Define test constants**: Set up mock DLL paths and function name prefixes
+3. **Test loading scenarios**: Verify successful DLL loading and function resolution
+4. **Validate data marshaling**: Ensure cross-boundary data structures are correctly handled
+5. **Test error conditions**: Verify proper error handling for missing DLLs and invalid inputs
+
+Example mock DLL structure:
+```cpp
+#ifdef _WIN32
+#define MOCK_EXPORT extern "C" __declspec(dllexport)
+#else
+#define MOCK_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+
+MOCK_EXPORT ReturnType mock_function(ParameterType param) {
+    // Implementation that validates parameter types and returns expected results
+}
+```
+
 ### Special Considerations
 - **Boolean operations**: Guard with `#ifndef DISABLE_BOOLEAN_OPERATIONS_TESTS` in debug builds
 - **External dependencies**: Conditionally compile tests based on available libraries
 - **Performance**: Avoid excessive computation in test cases
 - **Determinism**: Ensure tests produce consistent results across runs
+- **Platform compatibility**: Handle platform-specific DLL naming and loading mechanisms
 
 When fixing bugs, create regression tests that reproduce the issue before implementing the fix. This ensures the problem is properly understood and prevents future recurrence.

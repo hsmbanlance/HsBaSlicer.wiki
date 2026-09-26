@@ -5,7 +5,6 @@
 - [Logging System](Logging-System)
 - [Project Overview](Project-Overview)
 - [Technology Stack & Dependencies](Technology-Stack--Dependencies)
-- [Testing and Debugging](Testing-and-Debugging)
 
 ### [2D Geometry Processing](2D-Geometry-Processing-2D-Geometry-Processing)
 - [Hull Generation](2D-Geometry-Processing-Hull-Generation)
@@ -52,9 +51,11 @@
 
 ### [Extensibility via Lua](Extensibility-via-Lua-Extensibility-via-Lua)
 - [2D Geometry Operations](Extensibility-via-Lua-2D-Geometry-Operations)
+- [Custom Lua Pipeline System](Extensibility-via-Lua-Custom-Lua-Pipeline-System)
 - [Database Operations with Lua](Extensibility-via-Lua-File-and-Database-Operations-Database-Operations-with-Lua)
 - [File Compression with Lua](Extensibility-via-Lua-File-and-Database-Operations-File-Compression-with-Lua)
 - [File and Database Operations](Extensibility-via-Lua-File-and-Database-Operations-File-and-Database-Operations)
+- [Lua Common Types System](Extensibility-via-Lua-Lua-Common-Types-System)
 - [Security and Encoding Operations](Extensibility-via-Lua-Security-and-Encoding-Operations)
 
 ### [File I/O and Compression](File-I_O-and-Compression-File-I_O-and-Compression)
@@ -72,6 +73,7 @@
 - [IModel Interface Abstraction](Model-Processing-IModel-Interface-Abstraction)
 - [Mesh Model Processing](Model-Processing-Mesh-Model-Processing)
 - [Model Preprocessing System](Model-Processing-Model-Preprocessing-System)
+- [Point Cloud Processing](Model-Processing-Point-Cloud-Processing)
 
 ### [Path Generation](Path-Generation-Path-Generation)
 - [Images Path](Path-Generation-Images-Path)
@@ -93,6 +95,9 @@
 - [Safe Slicing](Slicing-Engine-Safe-Slicing)
 - [Unsafe Lua Slicing](Slicing-Engine-Unsafe-Lua-Slicing)
 - [Unsafe Slicing](Slicing-Engine-Unsafe-Slicing)
+
+### [Testing and Debugging](Testing-and-Debugging-Testing-and-Debugging)
+- [AnyObject Mock Testing Framework](Testing-and-Debugging-AnyObject-Mock-Testing-Framework)
 
 ---
 [中文 Wiki](Home-zh)

@@ -1,20 +1,29 @@
 # Extensibility via Lua
 
+## Update Summary
+**Changes Made**   
+- Added comprehensive PathOptimize Lua API documentation with optimizeRegions() and optimizePolygons() methods
+- Updated Lua API Reference section to include new PathOptimize namespace and object-oriented interface
+- Added new Path Optimization section detailing the RegionPathOptimizer implementation
+- Enhanced C++/Lua Binding Mechanisms section with PathOptimize-specific binding details
+- Updated examples and usage patterns for path optimization workflows
+
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Lua Integration Architecture](#lua-integration-architecture)
 3. [Core LuaAdapter Implementation](#core-luaadapter-implementation)
 4. [Polygon Operations via Lua](#polygon-operations-via-lua)
-5. [Security Operations via Lua](#security-operations-via-lua)
-6. [File Processing via Lua](#file-processing-via-lua)
-7. [C++/Lua Binding Mechanisms](#c-lua-binding-mechanisms)
-8. [Data Type Conversions](#data-type-conversions)
-9. [Lua API Reference](#lua-api-reference)
-10. [Security Considerations](#security-considerations)
-11. [Performance Implications](#performance-implications)
+5. [Path Optimization via Lua](#path-optimization-via-lua)
+6. [Security Operations via Lua](#security-operations-via-lua)
+7. [File Processing via Lua](#file-processing-via-lua)
+8. [C++/Lua Binding Mechanisms](#c-lua-binding-mechanisms)
+9. [Data Type Conversions](#data-type-conversions)
+10. [Lua API Reference](#lua-api-reference)
+11. [Security Considerations](#security-considerations)
+12. [Performance Implications](#performance-implications)
 
 ## Introduction
-The HsBaSlicer application implements a comprehensive Lua-based extensibility framework that enables customization of core functionality through scripting. This architecture allows users to extend the application's capabilities in three primary domains: fill pattern generation, security operations, and file processing. The system is built around LuaAdapter classes that bridge the C++ core with Lua scripts, providing a safe and efficient interface for script execution. This document details the implementation of this extensibility framework, focusing on the Lua integration architecture across multiple modules.
+The HsBaSlicer application implements a comprehensive Lua-based extensibility framework that enables customization of core functionality through scripting. This architecture allows users to extend the application's capabilities in four primary domains: fill pattern generation, path optimization, security operations, and file processing. The system is built around LuaAdapter classes that bridge the C++ core with Lua scripts, providing a safe and efficient interface for script execution. This document details the implementation of this extensibility framework, focusing on the Lua integration architecture across multiple modules.
 
 ## Lua Integration Architecture
 The Lua integration architecture in HsBaSlicer follows a modular design pattern where each functional domain has its own LuaAdapter implementation. This approach provides domain-specific APIs while maintaining a consistent integration pattern across the application. The architecture consists of three main components: the Lua state management, the binding layer, and the exposed API surface.
@@ -24,33 +33,40 @@ The system uses a hierarchical registration model where each module registers it
 ```mermaid
 graph TD
 A[Lua State] --> B[Polygon Operations]
-A --> C[Security Operations]
-A --> D[File Processing]
+A --> C[Path Optimization]
+A --> D[Security Operations]
+A --> E[File Processing]
 B --> B1[booleanOperation]
 B --> B2[union]
 B --> B3[intersection]
 B --> B4[difference]
 B --> B5[xor]
 B --> B6[offsetOperation]
-C --> C1[base64_encode]
-C --> C2[base64_decode]
-C --> C3[hex_encode]
-C --> C4[hex_decode]
-D --> D1[Zipper]
-D --> D2[SQLiteAdapter]
-D --> D3[MySQLAdapter]
-D --> D4[PostgreSQLAdapter]
+C --> C1[PathOptimize.new]
+C --> C2[optimizeRegions]
+C --> C3[optimizePolygons]
+C --> C4[addRegion/addPolygons]
+C --> C5[optimizeOrder/buildPaths]
+D --> D1[base64_encode]
+D --> D2[base64_decode]
+D --> D3[hex_encode]
+D --> D4[hex_decode]
+E --> E1[Zipper]
+E --> E2[SQLiteAdapter]
+E --> E3[MySQLAdapter]
+E --> E4[PostgreSQLAdapter]
 ```
 
 ## Core LuaAdapter Implementation
 The core LuaAdapter implementation provides the foundation for C++/Lua integration across all modules. Each LuaAdapter.cpp file implements a consistent pattern of function registration, type conversion, and error handling. The implementation uses Lua's C API to create bindings between C++ functions and Lua callable functions, with careful attention to memory management and exception safety.
 
-The adapters follow a namespace-based organization where related functions are grouped together and exposed under a common global table. For example, polygon operations are exposed under the "PolygonOperations" namespace, while security functions are available through the "Cipher" namespace. This organization prevents naming conflicts and provides a logical grouping of related functionality.
+The adapters follow a namespace-based organization where related functions are grouped together and exposed under a common global table. For example, polygon operations are exposed under the "PolygonOperations" namespace, path optimization functions under "PathOptimize", security functions through the "Cipher" namespace, and file processing through various database adapter namespaces. This organization prevents naming conflicts and provides a logical grouping of related functionality.
 
 ```mermaid
 classDiagram
 class LuaAdapter {
 +RegisterLuaPolygonOperations(L)
++RegisterLuaPathOptimizeFunctions(L)
 +RegisterLuaCipher(L)
 +RegisterLuaZipper(L)
 +RegisterLuaSQLiteAdapter(L)
@@ -67,8 +83,20 @@ class TypeConversion {
 +LuaTableToPolygonsD()
 +PushAnyToLua()
 }
+class PathOptimize {
++new()
++optimizeRegions(regions)
++optimizePolygons(regions)
++addRegion(regionId, paths)
++addPolygons(regionId, polygons)
++addRoute(fromId, toId, cost)
++optimizeOrder()
++buildPaths()
++buildPolygons()
+}
 LuaAdapter --> LuaStateManagement : "uses"
 LuaAdapter --> TypeConversion : "uses"
+PathOptimize --> LuaAdapter : "registered by"
 ```
 
 ## Polygon Operations via Lua
@@ -88,6 +116,32 @@ LuaAdapter->>PolygonOperations : Union(poly1, poly2)
 PolygonOperations-->>LuaAdapter : result polygons
 LuaAdapter->>LuaAdapter : PushPolygonsDToLua(result)
 LuaAdapter-->>LuaScript : return result table
+```
+
+## Path Optimization via Lua
+The path optimization module provides advanced region ordering and path optimization capabilities through the PathOptimize namespace in Lua. Implemented in the LibHsBaSlicer Path module, this component exposes both one-shot optimization functions and an object-oriented interface for custom optimization logic.
+
+The PathOptimize API supports two distinct modes:
+- **Fill-result mode**: Optimizes complete fill paths after generation, supporting multi-point polylines
+- **Polygon mode**: Optimizes polygon order before filling, returning optimized polygon sequences
+
+The object-oriented interface provides fine-grained control over the optimization process through methods like `addRegion()`, `addPolygons()`, `addRoute()`, `optimizeOrder()`, `buildPaths()`, and `buildPolygons()`. This allows for sophisticated customization of optimization strategies, including manual route cost specification and complex region relationships.
+
+```mermaid
+sequenceDiagram
+participant LuaScript
+participant PathOptimize
+participant RegionPathOptimizer
+LuaScript->>PathOptimize : optimizeRegions(regions)
+PathOptimize->>RegionPathOptimizer : Create optimizer instance
+loop For each region
+PathOptimize->>RegionPathOptimizer : addRegion(regionId, paths)
+end
+PathOptimize->>RegionPathOptimizer : optimizeOrder()
+RegionPathOptimizer->>RegionPathOptimizer : TSP algorithm
+RegionPathOptimizer->>RegionPathOptimizer : arrangeRegionPaths()
+RegionPathOptimizer-->>PathOptimize : optimized paths
+PathOptimize-->>LuaScript : return optimized paths
 ```
 
 ## Security Operations via Lua
@@ -213,7 +267,7 @@ P --> Q
 ```
 
 ## Lua API Reference
-The Lua API in HsBaSlicer is organized into three main namespaces, each providing functionality for a specific domain. The API is designed to be intuitive and consistent, with function names that clearly indicate their purpose and parameters that follow logical ordering.
+The Lua API in HsBaSlicer is organized into four main namespaces, each providing functionality for a specific domain. The API is designed to be intuitive and consistent, with function names that clearly indicate their purpose and parameters that follow logical ordering.
 
 ### PolygonOperations API
 - **booleanOperation(poly1, poly2, operation)**: Performs a boolean operation (union, intersection, difference, xor) on two polygon sets
@@ -225,6 +279,20 @@ The Lua API in HsBaSlicer is organized into three main namespaces, each providin
 - **convexHullOperation(poly)**: Computes the convex hull of each polygon
 - **concaveHullOperation(poly, numAdditionalPoints)**: Simulates a concave hull with additional points
 - **area(poly)**: Calculates the area of a polygon
+
+### PathOptimize API
+#### One-Shot Functions
+- **PathOptimize.optimizeRegions(regions)**: Fill-result mode optimization, returns complete fill paths (multi-point polylines supported)
+- **PathOptimize.optimizePolygons(regions)**: Polygon mode optimization, returns optimized polygon sequences
+
+#### Object-Oriented Interface
+- **PathOptimize.new()**: Creates a new RegionPathOptimizer instance
+- **addRegion(regionId, paths)**: Adds a region based on fill results (paths)
+- **addPolygons(regionId, polygons)**: Adds a region based on polygons (before fill)
+- **addRoute(fromId, toId, cost)**: Manually specifies travel cost between regions
+- **optimizeOrder()**: Solves TSP to determine optimal region visit order
+- **buildPaths()**: Returns optimized complete fill paths (fill-result mode only)
+- **buildPolygons()**: Returns optimized polygon sequences (polygon mode only)
 
 ### Cipher API
 - **base64_encode(data)**: Encodes binary data as base64 string
