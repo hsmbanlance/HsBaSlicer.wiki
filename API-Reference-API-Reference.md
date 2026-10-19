@@ -2,464 +2,425 @@
 
 ## Table of Contents
 1. [Introduction](#introduction)
-2. [Slicing Functions](#slicing-functions)
-3. [IModel Interface](#imodel-interface)
-4. [Polygon Data Structures](#polygon-data-structures)
-5. [Error Handling](#error-handling)
-6. [API Usage Patterns](#api-usage-patterns)
-7. [Resource Management](#resource-management)
+2. [Project Structure](#project-structure)
+3. [Core Components](#core-components)
+4. [Architecture Overview](#architecture-overview)
+5. [Detailed Component Analysis](#detailed-component-analysis)
+6. [Dependency Analysis](#dependency-analysis)
+7. [Performance Considerations](#performance-considerations)
+8. [Troubleshooting Guide](#troubleshooting-guide)
+9. [Conclusion](#conclusion)
+10. [Appendices](#appendices)
 
 ## Introduction
-The HsBaSlicer public API provides a comprehensive set of functions for 3D model processing, with a focus on slicing operations for additive manufacturing. The API is designed to be thread-safe and provides both safe and unsafe slicing operations depending on the requirements of the manufacturing process. This documentation covers the exported functions in mesh_slice.hpp, the IModel interface, polygon data structures, error handling mechanisms, and usage patterns for common workflows.
+This document is the comprehensive API reference for HsBaSlicer, focusing on:
+- The C ABI exported by DllHsBaSlicer for FDM, SLA, SLS, LOM, TDP (3DP), WAAM, and fully custom Lua-driven pipelines.
+- The LibHsBaSlicer C++ library architecture and its core slicing, mesh processing, path generation, support generation, and utility modules.
+- Protocol buffer definitions used for cross-language communication.
+- Error handling patterns, usage examples, versioning guidance, deprecation policy, and migration notes.
 
-## Slicing Functions
+HsBaSlicer is a modular, cross-platform C++ framework for 3D-printing slicers intended for research and production-level pipelines. It exposes both a C ABI shared library and a C++ static/shared library target, with installable CMake configuration and proto-generated bindings.
 
-The slicing functions in the HsBaSlicer API provide both safe and unsafe slicing operations for 3D models. These functions operate on the IModel interface and return polygonal representations of the model at a specified height.
+## Project Structure
+The repository organizes APIs into clear layers:
+- DllHsBaSlicer: C ABI entry points for each pipeline type.
+- pipelinetypes: C-compatible structs, enums, and default initializers for all pipeline configurations and results.
+- LibHsBaSlicer: Core C++ slicing capabilities (preprocess, slice, support, fill, floor, path generation, transfer).
+- proto: Protobuf messages mirroring pipeline configs/results for multi-language clients.
 
-### Slice Function
-The `Slice` function performs a safe slicing operation that only returns closed, valid contours. This is the recommended function for most applications where geometric integrity is critical.
-
-**Function Signature**
-```cpp
-Polygons Slice(const IModel& model, const float height);
+```mermaid
+graph TB
+Client["External Client<br/>Java / C# / Python / ..."] --> DLL["DllHsBaSlicer<br/>C ABI"]
+DLL --> Types["pipelinetypes<br/>C-compatible types"]
+DLL --> Core["LibHsBaSlicer<br/>C++ core"]
+Core --> Pre["Preprocess"]
+Core --> Slice["Slice"]
+Core --> Support["Support"]
+Core --> Fill["Fill"]
+Core --> Floor["Floor"]
+Core --> Path["Path"]
+Core --> Transfer["Transfer"]
+Proto["Proto Messages"] --> DLL
+Proto --> Core
 ```
 
-**Parameters**
-- `model`: A const reference to an IModel object representing the 3D model to be sliced
-- `height`: The Z-axis height at which to perform the slicing operation
-
-**Return Value**
-- Returns a `Polygons` object containing only closed, valid contours
-
-**Thread Safety**
-- The function is thread-safe as it operates on a const reference to the model and creates a new FullTopoModel instance for each call
-
-### UnSafeSlice Function
-The `UnSafeSlice` function performs an unsafe slicing operation that includes both closed and open contours. This function is intended for specialized manufacturing processes like wire feeding where open contours may be acceptable.
-
-**Function Signature**
-```cpp
-UnSafePolygons UnSafeSlice(const IModel& model, const float height);
-```
-
-**Parameters**
-- `model`: A const reference to an IModel object representing the 3D model to be sliced
-- `height`: The Z-axis height at which to perform the slicing operation
-
-**Return Value**
-- Returns an `UnSafePolygons` object that may contain both closed and open contours
-
-**Usage Considerations**
-- Not recommended for SLA or other area-based manufacturing processes
-- Suitable for wire feeding and similar processes where open contours are acceptable
-
-### SliceLua Function
-The `SliceLua` function allows custom slicing logic to be implemented in Lua scripts, providing flexibility for specialized slicing algorithms.
-
-**Function Signature**
-```cpp
-Polygons SliceLua(const IModel& model, const std::string& script, const float height);
-```
-
-**Parameters**
-- `model`: A const reference to an IModel object representing the 3D model to be sliced
-- `script`: A string containing the Lua script to be executed
-- `height`: The Z-axis height at which to perform the slicing operation
-
-**Lua Environment**
-- The script has access to global variables: V (vertices), E (edges), F (faces), and height
-- V is a 1-based array of vertex objects with x, y, z properties
-- E is a 1-based array of edge objects with vertex indices
-- F is a 1-based array of face objects with vertex indices
-- The script must return a table of polygons in the format: polys = { { {x=..,y=..}, ... }, ... }
-
-**Return Value**
-- Returns a `Polygons` object containing the contours generated by the Lua script
-
-### UnSafeSliceLua Function
-The `UnSafeSliceLua` function is similar to `SliceLua` but returns potentially open polylines with a closed flag.
-
-**Function Signature**
-```cpp
-UnSafePolygons UnSafeSliceLua(const IModel& model, const std::string& script, const float height);
-```
-
-**Parameters**
-- `model`: A const reference to an IModel object representing the 3D model to be sliced
-- `script`: A string containing the Lua script to be executed
-- `height`: The Z-axis height at which to perform the slicing operation
-
-**Return Value**
-- Returns an `UnSafePolygons` object that may contain both closed and open contours with a closed flag indicating the status of each contour
-
-## IModel Interface
-
-The IModel interface defines the contract for 3D model objects in the HsBaSlicer system. All model types must implement this interface to be compatible with the slicing functions.
-
-### Load Method
-The `Load` method loads a model from a file.
-
-**Function Signature**
-```cpp
-virtual bool Load(std::string_view fileName) = 0;
-```
-
-**Parameters**
-- `fileName`: The path to the file to be loaded
-
-**Return Value**
-- Returns `true` if the model was successfully loaded, `false` otherwise
-
-### Save Method
-The `Save` method saves a model to a file in the specified format.
-
-**Function Signature**
-```cpp
-virtual bool Save(std::string_view fileName, const ModelFormat format) const = 0;
-```
-
-**Parameters**
-- `fileName`: The path where the file should be saved
-- `format`: The ModelFormat enum value specifying the desired output format
-
-**Return Value**
-- Returns `true` if the model was successfully saved, `false` otherwise
-
-### Transformation Methods
-The IModel interface provides several methods for transforming the model in 3D space.
-
-#### Translate Method
-Translates the model by the specified vector.
-
-**Function Signature**
-```cpp
-virtual void Translate(const Eigen::Vector3f& translation) = 0;
-```
-
-#### Rotate Method
-Rotates the model by the specified quaternion.
-
-**Function Signature**
-```cpp
-virtual void Rotate(const Eigen::Quaternionf& rotation) = 0;
-```
-
-#### Scale Methods
-Scales the model by the specified factor or vector.
-
-**Function Signatures**
-```cpp
-virtual void Scale(const float scale) = 0;
-virtual void Scale(const Eigen::Vector3f& scale) = 0;
-```
-
-#### Transform Methods
-Applies a complete transformation to the model using various matrix representations.
-
-**Function Signatures**
-```cpp
-virtual void Transform(const Eigen::Isometry3f& transform) = 0;
-virtual void Transform(const Eigen::Matrix4f& transform) = 0;
-virtual void Transform(const Eigen::Transform<float, 3, Eigen::Affine>& transform) = 0;
-```
-
-### Bounding Box and Volume Methods
-These methods provide geometric information about the model.
-
-#### BoundingBox Method
-Retrieves the axis-aligned bounding box of the model.
-
-**Function Signature**
-```cpp
-virtual void BoundingBox(Eigen::Vector3f& min, Eigen::Vector3f& max) const = 0;
-```
-
-**Parameters**
-- `min`: Output parameter for the minimum coordinates of the bounding box
-- `max`: Output parameter for the maximum coordinates of the bounding box
-
-#### Volume Method
-Calculates the volume of the model.
-
-**Function Signature**
-```cpp
-virtual float Volume() const = 0;
-```
-
-**Return Value**
-- Returns the volume of the model in cubic units
-
-### TriangleMesh Method
-Retrieves the triangle mesh representation of the model in IGL format.
-
-**Function Signature**
-```cpp
-virtual std::pair<Eigen::MatrixXf, Eigen::MatrixXi> TriangleMesh() const = 0;
-```
-
-**Return Value**
-- Returns a pair containing:
-  - First: Vertex matrix (V) with dimensions Nx3
-  - Second: Face index matrix (F) with dimensions Mx3
-
-## Polygon Data Structures
-
-The HsBaSlicer API provides two main polygon data structures for representing 2D contours: Polygons and UnSafePolygons.
-
-### Polygons Structure
-The `Polygons` type is defined as a collection of integer-coordinate polygons using the Clipper2 library's Paths64 type.
-
-**Definition**
-```cpp
-using Polygons = Clipper2Lib::Paths64;
-```
-
-**Characteristics**
-- Uses 64-bit integer coordinates for high precision
-- Coordinates are scaled by a factor of 1e6 (defined as `integerization` in IntPolygon.hpp)
-- Only contains closed, valid contours
-- Compatible with Clipper2 boolean operations and offsetting
-
-### FloatPolygons Structure
-The `FloatPolygons` type is defined as a collection of double-precision floating-point polygons.
-
-**Definition**
-```cpp
-using PolygonsD = Clipper2Lib::PathsD;
-```
-
-**Characteristics**
-- Uses double-precision floating-point coordinates
-- Used internally for floating-point operations
-- Can be converted to/from integer polygons using the Integerization/UnIntegerization functions
-
-### UnSafePolygons Structure
-The `UnSafePolygons` type is a vector of UnSafePolygon structures that can represent both closed and open contours.
-
-**Definition**
-```cpp
-struct UnSafePolygon
-{
-    Polygon path;
-    bool closed = true;
-};
-using UnSafePolygons = std::vector<UnSafePolygon>;
-```
-
-**Characteristics**
-- Contains a `path` member of type Polygon (integer coordinates)
-- Includes a `closed` boolean flag indicating whether the contour is closed
-- Allows for open polylines in addition to closed contours
-- Used in unsafe slicing operations where open contours may be acceptable
-
-### Polygon Operations
-The API provides a comprehensive set of operations for manipulating polygons.
-
-#### Boolean Operations
-The following boolean operations are available for both integer and floating-point polygons:
-
-**Function Signatures**
-```cpp
-Polygons Union(const Polygons& left, const Polygons& right, Clipper2Lib::FillRule fill_rule = Clipper2Lib::FillRule::EvenOdd);
-Polygons Intersection(const Polygons& left, const Polygons& right, Clipper2Lib::FillRule fill_rule = Clipper2Lib::FillRule::EvenOdd);
-Polygons Difference(const Polygons& left, const Polygons& right, Clipper2Lib::FillRule fill_rule = Clipper2Lib::FillRule::EvenOdd);
-Polygons Xor(const Polygons& left, const Polygons& right, Clipper2Lib::FillRule fill_rule = Clipper2Lib::FillRule::EvenOdd);
-```
-
-#### Offset Operations
-The API provides offsetting (inflation/deflation) operations for polygons.
-
-**Function Signatures**
-```cpp
-Polygons Offset(const Polygon& p, double delta, Clipper2Lib::JoinType join_type = Clipper2Lib::JoinType::Square, Clipper2Lib::EndType end_type = Clipper2Lib::EndType::Polygon);
-Polygons Offset(const Polygons& ps, double delta, Clipper2Lib::JoinType join_type = Clipper2Lib::JoinType::Square, Clipper2Lib::EndType end_type = Clipper2Lib::EndType::Polygon);
-```
-
-**Parameters**
-- `delta`: The offset distance (positive for outward, negative for inward)
-- `join_type`: How corners are joined (Square, Round, Miter)
-- `end_type`: How open paths are treated (Polygon, Joined, Butt, Square, Round)
-
-#### Area Calculation
-Functions to calculate the area of polygons.
-
-**Function Signatures**
-```cpp
-double Area(const Polygon& p);
-double Area(const Polygons& ps);
-```
-
-**Return Value**
-- Returns the area in square units (with appropriate scaling based on the integerization factor)
-
-## Error Handling
-
-The HsBaSlicer API uses a comprehensive exception hierarchy for error handling, defined in the error.hpp file.
-
-### Exception Hierarchy
-The API defines a hierarchy of exception classes that inherit from a base RuntimeError class.
+## Core Components
+This section documents the C ABI endpoints exposed by DllHsBaSlicer. Each pipeline provides:
+- A default config creator.
+- A synchronous run function.
+- An asynchronous run function.
+- A result-free function.
+
+All functions are annotated with HSBA_SLICER_API for symbol export/import.
 
 ```mermaid
 classDiagram
-class RuntimeError {
-+what() const char*
+class FdmApi {
++HsBaCreateDefaultConfig()
++HsBaRunFdmPipeline(config, callback, user_data)
++HsBaRunFdmPipelineAsync(config, callback, user_data, result_callback, result_user_data)
++HsBaFreePipelineResult(result)
 }
-class OutOfRangeError {
-+what() const char*
+class SlaApi {
++HsBaCreateDefaultSlaConfig()
++HsBaRunSlaPipeline(config, callback, user_data)
++HsBaRunSlaPipelineAsync(config, callback, user_data, result_callback, result_user_data)
++HsBaFreeSlaPipelineResult(result)
 }
-class InvalidArgumentError {
-+what() const char*
+class SlsApi {
++HsBaCreateDefaultSlsConfig()
++HsBaRunSlsPipeline(config, callback, user_data)
++HsBaRunSlsPipelineAsync(config, callback, user_data, result_callback, result_user_data)
++HsBaFreeSlsPipelineResult(result)
 }
-class IOError {
-+what() const char*
+class LomApi {
++HsBaCreateDefaultLomConfig()
++HsBaRunLomPipeline(config, callback, user_data)
++HsBaRunLomPipelineAsync(config, callback, user_data, result_callback, result_user_data)
++HsBaFreeLomPipelineResult(result)
 }
-class NotImplementedError {
-+what() const char*
+class TdpApi {
++HsBaCreateDefaultTdpConfig()
++HsBaRunTdpPipeline(config, callback, user_data)
++HsBaRunTdpPipelineAsync(config, callback, user_data, result_callback, result_user_data)
++HsBaFreeTdpPipelineResult(result)
 }
-class NullValueError {
-+what() const char*
+class WaamApi {
++HsBaCreateDefaultWaamConfig()
++HsBaRunWaamPipeline(config, callback, user_data)
++HsBaRunWaamPipelineAsync(config, callback, user_data, result_callback, result_user_data)
++HsBaFreeWaamPipelineResult(result)
 }
-class NotSupportedError {
-+what() const char*
+class CustomApi {
++HsBaCreateDefaultCustomConfig()
++HsBaRunCustomPipeline(config, callback, user_data)
++HsBaRunCustomPipelineAsync(config, callback, user_data, result_callback, result_user_data)
++HsBaFreeCustomPipelineResult(result)
 }
-class NotFoundError {
-+what() const char*
-}
-class AlreadyExistsError {
-+what() const char*
-}
-class PermissionDeniedError {
-+what() const char*
-}
-class TimeoutError {
-+what() const char*
-}
-class InterruptedError {
-+what() const char*
-}
-class CancelledError {
-+what() const char*
-}
-class OutOfMemoryError {
-+what() const char*
-}
-RuntimeError <|-- OutOfRangeError
-RuntimeError <|-- InvalidArgumentError
-RuntimeError <|-- IOError
-RuntimeError <|-- NotImplementedError
-RuntimeError <|-- NullValueError
-RuntimeError <|-- NotSupportedError
-RuntimeError <|-- NotFoundError
-RuntimeError <|-- AlreadyExistsError
-RuntimeError <|-- PermissionDeniedError
-RuntimeError <|-- TimeoutError
-RuntimeError <|-- InterruptedError
-RuntimeError <|-- CancelledError
-RuntimeError <|-- OutOfMemoryError
 ```
 
-### Exception Types
-The API defines the following specific exception types:
-
-- **RuntimeError**: Base class for all runtime errors
-- **OutOfRangeError**: Thrown when an index or value is out of valid range
-- **InvalidArgumentError**: Thrown when a function receives an invalid argument
-- **IOError**: Thrown when an input/output operation fails
-- **NotImplementedError**: Thrown when a function is not implemented
-- **NullValueError**: Thrown when a null value is encountered where it's not allowed
-- **NotSupportedError**: Thrown when an operation is not supported
-- **NotFoundError**: Thrown when a requested resource is not found
-- **AlreadyExistsError**: Thrown when attempting to create a resource that already exists
-- **PermissionDeniedError**: Thrown when access to a resource is denied
-- **TimeoutError**: Thrown when an operation times out
-- **InterruptedError**: Thrown when an operation is interrupted
-- **CancelledError**: Thrown when an operation is cancelled
-- **OutOfMemoryError**: Thrown when memory allocation fails
-
-### Error Handling in Slicing Functions
-The slicing functions may throw exceptions in the following circumstances:
-
-- **RuntimeError**: If Lua initialization fails in SliceLua or UnSafeSliceLua functions
-- **InvalidArgumentError**: If invalid parameters are passed to any function
-- **IOError**: If there are issues with file operations (though the core slicing functions don't directly perform file I/O)
-
-## API Usage Patterns
-
-This section demonstrates common usage patterns for the HsBaSlicer API.
-
-### Model Loading and Slicing Workflow
-A typical workflow for loading a model and performing slicing operations.
-
-```mermaid
-sequenceDiagram
-participant Application
-participant IModel
-participant Slicer
-participant Polygons
-Application->>IModel : Create model instance
-Application->>IModel : Load("model.stl")
-Application->>Slicer : Slice(model, 10.0f)
-Slicer->>Slicer : Create FullTopoModel
-Slicer->>Slicer : Perform slicing
-Slicer-->>Application : Return Polygons
-Application->>Polygons : Process contours
-```
-
-### Custom Slicing with Lua
-Using Lua scripts to implement custom slicing logic.
-
-```mermaid
-sequenceDiagram
-participant Application
-participant Slicer
-participant Lua
-participant FullTopoModel
-participant Polygons
-Application->>Slicer : SliceLua(model, script, 5.0f)
-Slicer->>FullTopoModel : Create instance
-Slicer->>Lua : Initialize Lua state
-Lua->>Lua : Load script
-Lua->>FullTopoModel : Access V, E, F, height
-FullTopoModel-->>Lua : Provide model data
-Lua->>Lua : Execute custom logic
-Lua->>Slicer : Return polys table
-Slicer->>Slicer : Convert to Polygons
-Slicer-->>Application : Return Polygons
-```
-
-### Complete Slicing Pipeline
-A comprehensive workflow showing the complete process from model loading to path generation.
+## Architecture Overview
+Each pipeline follows a consistent flow:
+- Preprocess model loading.
+- Slice geometry into layers.
+- Optional support generation.
+- Optional fill or floor generation.
+- Export to target format (G-code, layer images zip, robot program, or Lua-defined output).
 
 ```mermaid
 flowchart TD
-A["Load Model"] --> B["Validate Model"]
-B --> C["Transform Model"]
-C --> D["Slice at Multiple Heights"]
-D --> E["Process Each Layer"]
-E --> F["Apply Boolean Operations"]
-F --> G["Offset Contours"]
-G --> H["Generate Toolpaths"]
-H --> I["Save Results"]
-style A fill:#f9f,stroke:#333
-style I fill:#f9f,stroke:#333
+Start(["Start Pipeline"]) --> Load["Load Model"]
+Load --> Slice["Slice Layers"]
+Slice --> Support{"Support Needed?"}
+Support --> |Yes| GenSupport["Generate Support"]
+Support --> |No| NextStage["Next Stage"]
+GenSupport --> NextStage
+NextStage --> Format{"Target Format"}
+Format --> |FDM G-code| Gcode["Generate G-code Paths"]
+Format --> |SLA Images| Slax["Generate Layer Images + Zip"]
+Format --> |SLS/LOM/TDP| LuaExport["Lua Export Script"]
+Format --> |WAAM Robot| Robot["Robot Program Output"]
+Gcode --> End(["End"])
+Slax --> End
+LuaExport --> End
+Robot --> End
 ```
 
-## Resource Management
+## Detailed Component Analysis
 
-Proper resource management is critical when using the HsBaSlicer API.
+### FDM Pipeline API (DllHsBaSlicer)
+- Default config: HsBaCreateDefaultConfig returns HsBaFdmPipelineConfig_t with defaults.
+- Sync run: HsBaRunFdmPipeline executes Preprocess -> Slice -> Support -> Fill -> Path Generation.
+- Async run: HsBaRunFdmPipelineAsync uses coroutines; completion delivered via HsBaResultCallback.
+- Result free: HsBaFreePipelineResult releases gcode_content and error_message.
 
-### Object Lifetimes
-- IModel objects should be kept alive for the duration of slicing operations
-- The slicing functions take const references to IModel, so the caller is responsible for managing the model's lifetime
-- Temporary FullTopoModel instances are created and destroyed within each slicing function call
+Key configuration fields include model_name/model_path, layer_height/first_layer_height, fill parameters, support parameters, path/print settings, firmware selection, nozzle/filament specs, temperatures, retraction, optional Lua scripts for support/infill, and output_path.
 
-### Thread Safety
-All exported slicing functions are thread-safe as they:
-- Operate on const references to models
-- Create independent FullTopoModel instances for each call
-- Do not share mutable state between calls
+Result fields include success, total_layers, gcode_content, error_message, elapsed_seconds.
 
-### Memory Management
-- Polygon data structures use standard containers (std::vector) with automatic memory management
-- The API does not require explicit memory deallocation by the caller
-- Large models may consume significant memory, so applications should be aware of memory usage patterns
+```mermaid
+sequenceDiagram
+participant App as "Client App"
+participant FDM as "HsBaRunFdmPipeline"
+participant Core as "LibHsBaSlicer Core"
+participant Lua as "Optional Lua Scripts"
+participant FS as "File System"
+App->>FDM : Call with HsBaFdmPipelineConfig_t
+FDM->>Core : Preprocess -> Slice -> Support -> Fill -> Path
+Core->>Lua : Invoke support/infill if configured
+Core->>FS : Write G-code if output_path set
+Core-->>FDM : HsBaFdmPipelineResult_t
+FDM-->>App : Return result
+```
+
+### SLA Pipeline API (DllHsBaSlicer)
+- Default config: HsBaCreateDefaultSlaConfig returns HsBaSlaPipelineConfig_t with defaults.
+- Sync run: HsBaRunSlaPipeline executes Preprocess -> Slice -> Floor -> Support -> Export (zip).
+- Async run: HsBaRunSlaPipelineAsync completes via HsBaSlaResultCallback.
+- Result free: HsBaFreeSlaPipelineResult releases export_path and error_message.
+
+Configuration includes model inputs, slice settings, exposure/lift/retract parameters, floor/raft options, support parameters, Lua customization for support/floor/export, image format/size, and output_path.
+
+Result fields include success, total_layers, export_path, error_message, elapsed_seconds.
+
+```mermaid
+sequenceDiagram
+participant App as "Client App"
+participant SLA as "HsBaRunSlaPipeline"
+participant Core as "LibHsBaSlicer Core"
+participant Lua as "Optional Lua Scripts"
+participant FS as "File System"
+App->>SLA : Call with HsBaSlaPipelineConfig_t
+SLA->>Core : Preprocess -> Slice -> Floor -> Support -> Export
+Core->>Lua : Invoke support/floor/export if configured
+Core->>FS : Write zip/images if output_path set
+Core-->>SLA : HsBaSlaPipelineResult_t
+SLA-->>App : Return result
+```
+
+### SLS Pipeline API (DllHsBaSlicer)
+- Default config: HsBaCreateDefaultSlsConfig returns HsBaSlsPipelineConfig_t with defaults.
+- Sync run: HsBaRunSlsPipeline executes Preprocess -> Slice -> Export (Lua script required).
+- Async run: HsBaRunSlsPipelineAsync completes via HsBaSlsResultCallback.
+- Result free: HsBaFreeSlsPipelineResult releases export_path and error_message.
+
+Configuration includes model inputs, slice settings, laser/power/scan/hatch/bed temperature, required export_lua_script/export_lua_func, and output_path.
+
+Result fields include success, total_layers, export_path, error_message, elapsed_seconds.
+
+```mermaid
+sequenceDiagram
+participant App as "Client App"
+participant SLS as "HsBaRunSlsPipeline"
+participant Core as "LibHsBaSlicer Core"
+participant Lua as "Export Lua Script"
+participant FS as "File System"
+App->>SLS : Call with HsBaSlsPipelineConfig_t
+SLS->>Core : Preprocess -> Slice -> Export
+Core->>Lua : Execute export_sls (or configured function)
+Core->>FS : Write output file if output_path set
+Core-->>SLS : HsBaSlsPipelineResult_t
+SLS-->>App : Return result
+```
+
+### LOM Pipeline API (DllHsBaSlicer)
+- Default config: HsBaCreateDefaultLomConfig returns HsBaLomPipelineConfig_t with defaults.
+- Sync run: HsBaRunLomPipeline executes Preprocess -> Slice -> Export (Lua script required).
+- Async run: HsBaRunLomPipelineAsync completes via HsBaLomResultCallback.
+- Result free: HsBaFreeLomPipelineResult releases export_path and error_message.
+
+Configuration includes model inputs, sheet thickness/first layer, cut speed/margin/power, bond temperature/pressure/time, seal_contour, cut_mode, required export_lua_script/export_lua_func, and output_path.
+
+Result fields include success, total_layers, export_path, error_message, elapsed_seconds.
+
+```mermaid
+sequenceDiagram
+participant App as "Client App"
+participant LOM as "HsBaRunLomPipeline"
+participant Core as "LibHsBaSlicer Core"
+participant Lua as "Export Lua Script"
+participant FS as "File System"
+App->>LOM : Call with HsBaLomPipelineConfig_t
+LOM->>Core : Preprocess -> Slice -> Export
+Core->>Lua : Execute export_lom (or configured function)
+Core->>FS : Write output file if output_path set
+Core-->>LOM : HsBaLomPipelineResult_t
+LOM-->>App : Return result
+```
+
+### TDP (3DP) Pipeline API (DllHsBaSlicer)
+- Default config: HsBaCreateDefaultTdpConfig returns HsBaTdpPipelineConfig_t with defaults.
+- Sync run: HsBaRunTdpPipeline executes Preprocess -> Slice -> Export (Lua script required).
+- Async run: HsBaRunTdpPipelineAsync completes via HsBaTdpResultCallback.
+- Result free: HsBaFreeTdpPipelineResult releases export_path and error_message.
+
+Configuration includes model inputs, slice settings, head_count, drop_spacing, binder_saturation, ink_curing_time, bed_temperature, binder_mode, required export_lua_script/export_lua_func, output_path, and spiral_mode.
+
+Result fields include success, total_layers, export_path, error_message, elapsed_seconds.
+
+```mermaid
+sequenceDiagram
+participant App as "Client App"
+participant TDP as "HsBaRunTdpPipeline"
+participant Core as "LibHsBaSlicer Core"
+participant Lua as "Export Lua Script"
+participant FS as "File System"
+App->>TDP : Call with HsBaTdpPipelineConfig_t
+TDP->>Core : Preprocess -> Slice -> Export
+Core->>Lua : Execute export_tdp (or configured function)
+Core->>FS : Write output file if output_path set
+Core-->>TDP : HsBaTdpPipelineResult_t
+TDP-->>App : Return result
+```
+
+### WAAM Pipeline API (DllHsBaSlicer)
+- Default config: HsBaCreateDefaultWaamConfig returns HsBaWaamPipelineConfig_t with defaults.
+- Sync run: HsBaRunWaamPipeline executes Preprocess -> Slice -> Robot path export.
+- Async run: HsBaRunWaamPipelineAsync completes via HsBaWaamResultCallback.
+- Result free: HsBaFreeWaamPipelineResult releases output_path and error_message.
+
+Configuration includes model inputs, bead/layer height, travel speed, wire feed speed, arc current/voltage, gas flow rate, material, welding process, protection method, shielding gas, interpass temperature, robot_type, optional path_lua_script/path_lua_func, output_path, and spiral_mode.
+
+Result fields include success, total_layers, output_path, error_message, elapsed_seconds.
+
+```mermaid
+sequenceDiagram
+participant App as "Client App"
+participant WAAM as "HsBaRunWaamPipeline"
+participant Core as "LibHsBaSlicer Core"
+participant Lua as "Optional Path Lua Script"
+participant FS as "File System"
+App->>WAAM : Call with HsBaWaamPipelineConfig_t
+WAAM->>Core : Preprocess -> Slice -> Robot Path
+Core->>Lua : Generate robot code if path_lua_script set
+Core->>FS : Write robot program if output_path set
+Core-->>WAAM : HsBaWaamPipelineResult_t
+WAAM-->>App : Return result
+```
+
+### Custom Lua Pipeline API (DllHsBaSlicer)
+- Default config: HsBaCreateDefaultCustomConfig returns HsBaCustomPipelineConfig_t with defaults.
+- Sync run: HsBaRunCustomPipeline executes a fully Lua-driven workflow defined by pipeline_lua_script or pipeline_lua_source, exposing the global HsBa table with slicing building blocks.
+- Async run: HsBaRunCustomPipelineAsync completes via HsBaCustomResultCallback.
+- Result free: HsBaFreeCustomPipelineResult releases output_path, result_string, and error_message.
+
+Configuration includes pipeline_lua_script/pipeline_lua_source, entry_func, config_json, optional model_name/model_path, and output_path.
+
+Result fields include success, total_layers, output_path, result_string, error_message, elapsed_seconds.
+
+```mermaid
+sequenceDiagram
+participant App as "Client App"
+participant Custom as "HsBaRunCustomPipeline"
+participant LuaEnv as "Lua Environment"
+participant FS as "File System"
+App->>Custom : Call with HsBaCustomPipelineConfig_t
+Custom->>LuaEnv : Load script/source, call entry_func
+LuaEnv->>FS : Write outputs as defined by script
+LuaEnv-->>Custom : Return result_string, output_path, layers
+Custom-->>App : HsBaCustomPipelineResult_t
+```
+
+## Dependency Analysis
+The C ABI depends on:
+- dllexport.h for symbol visibility.
+- pipelinetypes/pipeline_types.h for POD config/result types and default initializers.
+- LibHsBaSlicer core modules for actual processing.
+
+```mermaid
+graph LR
+DLLEXP["dllexport.h"] --> FDH["fdm_pipeline.h"]
+DLLEXP --> SLAH["sla_pipeline.h"]
+DLLEXP --> SLSH["sls_pipeline.h"]
+DLLEXP --> LOH["lom_pipeline.h"]
+DLLEXP --> TDH["tdp_pipeline.h"]
+DLLEXP --> WAH["waam_pipeline.h"]
+DLLEXP --> CUH["custom_pipeline.h"]
+TYPES["pipeline_types.h"] --> FDH
+TYPES --> SLAH
+TYPES --> SLSH
+TYPES --> LOH
+TYPES --> TDH
+TYPES --> WAH
+TYPES --> CUH
+```
+
+## Performance Considerations
+- Use async APIs when integrating with UI threads to avoid blocking.
+- Prefer setting output_path to write directly to disk instead of holding large strings in memory.
+- For FDM, enabling spiral_mode reduces per-layer infill/support computation at the cost of continuous outer-wall deposition.
+- For SLA, selecting PNG vs JPEG affects output size and processing time.
+- For SLM/SLS/LOM/TDP/WAAM, tuning hatch spacing, scan speed, and bed temperature impacts throughput and quality.
+
+[No sources needed since this section provides general guidance]
+
+## Troubleshooting Guide
+Common issues and resolutions:
+- Missing export_lua_script for SLS/LOM/TDP: Ensure the required Lua export script is provided; otherwise the pipeline cannot produce output.
+- Null callbacks: Progress callbacks can be NULL; result callbacks must not be NULL for async runs.
+- Memory leaks: Always call the corresponding HsBaFree*PipelineResult function after using results.
+- Invalid paths: Validate model_path and output_path before calling pipeline functions.
+- Lua errors: Check error_message in results; inspect Lua script paths and function names.
+
+Error handling pattern:
+- Check result.success.
+- If false, read error_message and log it.
+- Free allocated strings using the appropriate HsBaFree* function.
+
+## Conclusion
+HsBaSlicer provides a robust, extensible set of slicing pipelines through a stable C ABI and a rich C++ library. Clients should prefer async APIs for responsiveness, configure pipelines via the provided default creators, and leverage Lua scripting for customization. Proper error handling and resource cleanup are essential for reliable integration.
+
+[No sources needed since this section summarizes without analyzing specific files]
+
+## Appendices
+
+### Protocol Buffer Definitions
+Cross-language clients may use the following proto messages to construct pipeline configurations and parse results:
+- FDM: msg_fdm_pipeline_config, msg_fdm_pipe_result
+- SLA: sla_pipe_config, sla_pipe_result
+- SLS: sls_pipe_config, sls_pipe_result
+- LOM: lom_pipe_config, lom_pipe_result
+- TDP: tdp_pipe_config, tdp_pipe_result
+- WAAM: waam_pipe_config, waam_pipe_result
+
+These messages mirror the C ABI structs and enums, enabling serialization across languages.
+
+```mermaid
+erDiagram
+MSG_FDM_PIPELINE_CONFIG {
+string fdm_pipe_config_model_name
+string fdm_pipe_config_model_path
+float fdm_pipe_config_layer_height
+float fdm_pipe_config_first_layer_height
+double fdm_pipe_config_fill_space
+msg_fdm_filltype fdm_pipe_config_fill_type
+double fdm_pipe_config_fill_angle
+int32 fdm_pipe_config_wall_count
+int32 fdm_pipe_config_top_layer_count
+int32 fdm_pipe_config_bottom_layer_count
+bool fdm_pipe_config_support_enable
+float fdm_pipe_config_support_angle
+float fdm_pipe_config_support_gap
+float fdm_pipe_config_support_support_diameter
+float fdm_pipe_config_support_density
+msg_fdm_support_pattern fdm_pipe_config_support_pattern
+int32 fdm_pipe_config_interface_layers
+float fdm_pipe_config_interface_density
+float fdm_pipe_config_line_width
+float fdm_pipe_config_print_speed
+float fdm_pipe_config_travel_speed
+float fdm_pipe_config_extrusion_multiplier
+msg_fdm_gcode_firmware fdm_pipe_config_gcode_firmware
+float fdm_pipe_config_nozzle_diameter
+float fdm_pipe_config_filament_diameter
+float fdm_pipe_config_nozzle_temp
+float fdm_pipe_config_bed_temp
+float fdm_pipe_config_retract_length
+float fdm_pipe_config_retract_speed
+float fdm_pipe_config_first_layer_speed
+string fdm_pipe_config_support_lua_script
+string fdm_pipe_config_support_lua_func
+string fdm_pipe_config_infill_lua_script
+string fdm_pipe_config_infill_lua_func
+string fdm_pipe_config_output_path
+bool fdm_pipe_config_spiral_mode
+}
+MSG_FDM_PIPE_RESULT {
+bool fdm_pipe_result_success
+int32 fdm_pipe_result_total_layers
+string fdm_pipe_result_gcode_content
+string fdm_pipe_result_error_message
+double fdm_pipe_result_elapsed_seconds
+}
+```
+
+### Versioning, Deprecation Policy, and Migration Notes
+- Version information is available via installed headers and runtime queries as described in the README.
+- When upgrading:
+  - Compare struct layouts and enum values between versions.
+  - Update proto definitions if field numbers change.
+  - Review deprecations in header comments and README installation/export sections.
+- Migration steps:
+  - Replace deprecated config fields with new ones.
+  - Adjust Lua script interfaces if pipeline stages changed.
+  - Rebuild dependent applications against updated headers and libraries.
