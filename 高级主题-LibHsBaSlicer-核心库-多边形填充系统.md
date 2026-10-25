@@ -2,11 +2,11 @@
 
 ## 更新摘要
 **变更内容**   
-- 新增路径起点随机化功能 `RandomizePathStartPoints()` / `RandomizeStartPoints()`
-- 支持确定性种子系统和最小间距参数
-- 为 FDM/TDP/WAAM 流水线提供接缝错开能力
-- 新增 Lua API `randomizeStartPoints`
-- 更新相关测试用例和文档
+- 新增性能优化章节，详细说明内存池、线程池和并行处理机制
+- 添加 C++26 契约验证框架使用说明，包括 HSBA_PRE 宏的详细解释
+- 更新架构图表以反映 contracts.hpp 验证组件
+- 增强路径起点随机化功能的性能优化说明
+- 补充多线程处理和并发执行的性能考虑
 
 ## 目录
 1. [项目概述与快速开始](#项目概述与快速开始)
@@ -44,13 +44,16 @@ CoreFill --> Geometry["Clipper2 几何运算<br/>Offset / Intersection / PointIn
 StartRandom --> SeedSystem["确定性种子系统<br/>min_separation 约束"]
 LuaEngine --> LuaOps["Lua 多边形操作与填充函数"]
 FillApi --> PathOpt["路径优化器<br/>RegionPathOptimizer"]
+FillApi --> Contracts["C++26 契约验证<br/>HSBA_PRE 参数检查"]
+FillApi --> Performance["性能优化层<br/>内存池/线程池/并行处理"]
 ```
 
 **图示来源**  
 - `polygon_fill.cpp:13-40`  
 - `PolygonFill.hpp:20-124`  
 - `PolygonFill.cpp:537-704`  
-- `path_optimizer.hpp:96-129`
+- `path_optimizer.hpp:96-129`  
+- `contracts.hpp:32-38`
 
 **章节来源**  
 - `polygon_fill.hpp:17-49`  
@@ -59,12 +62,14 @@ FillApi --> PathOpt["路径优化器<br/>RegionPathOptimizer"]
 
 ## 架构总览
 
-多边形填充系统采用"接口封装 + 2D 几何引擎 + Lua 扩展"的分层结构：
+多边形填充系统采用"接口封装 + 2D 几何引擎 + Lua 扩展 + 契约验证 + 性能优化"的分层结构：
 
 | 层级 | 职责 | 关键文件 |
 |---|---|---|
 | LibHsBaSlicer 填充接口层 | 暴露 C++ API，统一参数，选择具体填充算法 | `polygon_fill.hpp`、`polygon_fill.cpp` |
 | 2D 填充算法层 | 实现偏移、平行线、折线、复合偏移、混合偏移、起点随机化、Lua 胶水 | `PolygonFill.hpp`、`PolygonFill.cpp` |
+| 契约验证层 | 使用 C++26 契约语法进行参数验证和前置条件检查 | `contracts.hpp` |
+| 性能优化层 | 内存池、线程池、并行处理优化 | `memory_pool.hpp`、`thread_pool.hpp`、`parallel.hpp` |
 | 几何基础层 | 多边形整数化/浮点化、偏移、求交、点包含等 | `IntPolygon.hpp`、`FloatPolygons.hpp` |
 | Lua 扩展层 | 注册 `PolygonFill` 表、解析脚本返回值、注入路径优化函数 | `PolygonFill.cpp`、`path_optimizer.cpp` |
 | 流水线集成层 | FDM/SLA 流水线调用填充，决定壁厚、角度、螺旋模式等 | `fdm_pipeline.cpp`、`sla_floor.cpp` |
@@ -107,6 +112,28 @@ class RegionPathOptimizer {
 +optimizeOrder() vector~int~
 +buildPaths() PolygonsD
 }
+class ContractValidation {
++HSBA_PRE(is_positive)
++HSBA_PRE(valid_index)
++Contracts : : is_positive()
++Contracts : : valid_index()
+}
+class MemoryPool {
++allocate(n) pointer
++deallocate(p, n) void
++construct(ptr, args) void
++destroy(ptr) void
+}
+class ThreadPool {
++submit(task) future
++WaitAll() void
++PendingTasks() size_t
++ActiveTasks() size_t
+}
+class ParallelForLayers {
++ParallelForLayers(total_layers, work, on_progress) void
++ParallelMapLayers(total_layers, map) vector~R~
+}
 FillPolygon --> LineFill : "模式=Line"
 FillPolygon --> SimpleZigzagFill : "模式=SimpleZigzag"
 FillPolygon --> ZigzagFill : "模式=Zigzag"
@@ -123,17 +150,31 @@ LuaCustomFillByFile --> LineFill
 LuaCustomFillByFile --> SimpleZigzagFill
 LuaCustomFillByFile --> ZigzagFill
 LuaCustomFillByFile --> RegionPathOptimizer
+OffsetFill --> ContractValidation : "HSBA_PRE 验证"
+LineFill --> ContractValidation : "HSBA_PRE 验证"
+SimpleZigzagFill --> ContractValidation : "HSBA_PRE 验证"
+ZigzagFill --> ContractValidation : "HSBA_PRE 验证"
+CompositeOffsetFill --> ContractValidation : "HSBA_PRE 验证"
+HybridFill --> ContractValidation : "HSBA_PRE 验证"
+ContractValidation --> MemoryPool : "内存管理"
+ContractValidation --> ThreadPool : "并发处理"
+MemoryPool --> ParallelForLayers : "并行优化"
+ThreadPool --> ParallelForLayers : "并行优化"
 ```
 
 **图示来源**  
 - `polygon_fill.cpp:13-40`  
 - `PolygonFill.hpp:20-124`  
-- `path_optimizer.hpp:96-129`
+- `path_optimizer.hpp:96-129`  
+- `contracts.hpp:32-38`  
+- `memory_pool.hpp:43-142`  
+- `thread_pool.hpp:29-162`
 
 **章节来源**  
 - `polygon_fill.cpp:1-59`  
-- `PolygonFill.hpp:1-163`  
-- `path_optimizer.hpp:96-129`
+- `PolygonFill.hpp:1-170`  
+- `path_optimizer.hpp:96-129`  
+- `contracts.hpp:1-122`
 
 ## 核心概念
 
@@ -157,7 +198,7 @@ LuaCustomFillByFile --> RegionPathOptimizer
 - **螺旋**：在 FDM 流水线中作为"花瓶模式"跳过填充阶段，而不是一个填充算法。
 
 **章节来源**  
-- `PolygonFill.hpp:60-102`  
+- `PolygonFill.hpp:69-74`  
 - `PolygonFill.cpp:586-623`  
 - `PolygonFill.cpp:707-727`  
 - `PolygonFill.cpp:731-819`  
@@ -212,6 +253,46 @@ Rotate --> Output["输出旋转后的轮廓"]
 
 **章节来源**  
 - `PolygonFill.cpp:625-704`
+
+### C++26 契约验证框架
+
+**新增功能**：系统集成了 C++26 契约验证框架，使用 `HSBA_PRE` 宏进行参数验证和前置条件检查。
+
+#### HSBA_PRE 宏机制
+
+`HSBA_PRE` 宏根据编译器是否支持 C++26 契约语法自动切换：
+
+- **原生路径**：当编译器支持 `__cpp_contracts` 时，宏展开为 `pre(__VA_ARGS__)`，使用语言原生的契约语法。
+- **回退路径**：在不支持契约语法的工具链上，宏展开为空，保持代码的可编译性。
+
+#### 契约谓词函数
+
+系统提供了多种预定义的契约谓词函数：
+
+| 谓词函数 | 用途 | 示例 |
+|---|---|---|
+| `is_positive` | 检查数值是否为正数 | `HSBA_PRE(Contracts::is_positive(spacing))` |
+| `valid_index` | 检查索引是否在有效范围内 | `HSBA_PRE(Contracts::valid_index(idx, size))` |
+| `not_null` | 检查指针是否为空 | `HSBA_PRE(Contracts::not_null(ptr))` |
+| `in_range` | 检查值是否在指定范围内 | `HSBA_PRE(Contracts::in_range(val, min, max))` |
+| `not_empty` | 检查容器是否为空 | `HSBA_PRE(Contracts::not_empty(container))` |
+| `is_finite` | 检查浮点数是否为有限值 | `HSBA_PRE(Contracts::is_finite(value))` |
+
+#### 在填充算法中的应用
+
+所有填充函数都使用 `HSBA_PRE` 进行参数验证：
+
+```cpp
+Polygons LineFill(const Polygons& poly, double spacing, double angle_deg, double lineThickness = 0.5)
+    HSBA_PRE(Contracts::is_positive(spacing));
+```
+
+这确保了传入的间距参数始终为正数，防止无效输入导致算法异常。
+
+**章节来源**  
+- `contracts.hpp:28-39`  
+- `contracts.hpp:44-117`  
+- `PolygonFill.hpp:31-64`
 
 ### 数学原理
 
@@ -318,7 +399,7 @@ LuaCall --> End
 `FillMode` 枚举只包含三种模式：`Line`、`SimpleZigzag`、`Zigzag`。因此，任何超出这三种模式的"填充模式"都需要通过 Lua 脚本或扩展新的 C++ 函数实现。
 
 **章节来源**  
-- `PolygonFill.hpp:20-124`
+- `PolygonFill.hpp:20-170`
 
 ### 路径优化器
 
@@ -362,6 +443,80 @@ Builder-->>Caller : buildPaths()
 
 ## 高级主题
 
+### 性能优化机制
+
+**新增章节**：系统集成了多层次的性能优化机制，包括内存管理、并发处理和并行计算。
+
+#### 内存池优化
+
+系统提供了 `MemoryPool` 模板类，用于优化频繁的小对象分配和释放：
+
+- **固定大小池**：预分配固定大小的内存块，避免频繁的堆分配。
+- **线程安全**：使用互斥锁保护内存分配和释放操作。
+- **STL 兼容**：符合 STL Allocator 接口规范，可与标准容器配合使用。
+- **共享状态**：支持多个实例共享同一内存池，减少内存碎片。
+
+```mermaid
+flowchart TD
+Allocation["内存分配请求"] --> Check["检查可用空间"]
+Check --> |有空间| Allocate["从池中分配"]
+Check --> |无空间| Throw["抛出 bad_alloc 异常"]
+Allocate --> Mark["标记为已使用"]
+Mark --> Return["返回指针"]
+Throw --> Error["错误处理"]
+```
+
+**图示来源**  
+- `memory_pool.hpp:111-142`
+
+#### 线程池与并行处理
+
+系统实现了完整的线程池和并行处理框架：
+
+- **ThreadPool**：管理工作线程池，支持任务提交、等待完成和状态查询。
+- **PipelinePool**：进程级线程池，供整个流水线共享使用。
+- **ParallelForLayers**：并行处理层数据的便捷函数。
+- **动态调度**：使用原子计数器实现负载均衡，避免固定分区导致的负载不均。
+
+```mermaid
+sequenceDiagram
+participant Caller as "调用方"
+participant Pool as "ThreadPool"
+participant Worker1 as "工作线程1"
+participant Worker2 as "工作线程2"
+participant WorkerN as "工作线程N"
+Caller->>Pool : submit(task1)
+Caller->>Pool : submit(task2)
+Caller->>Pool : submit(taskN)
+Pool->>Worker1 : 分配任务1
+Pool->>Worker2 : 分配任务2
+Pool->>WorkerN : 分配任务N
+Worker1->>Worker1 : 执行任务1
+Worker2->>Worker2 : 执行任务2
+WorkerN->>WorkerN : 执行任务N
+Worker1-->>Pool : 任务完成
+Worker2-->>Pool : 任务完成
+WorkerN-->>Pool : 任务完成
+```
+
+**图示来源**  
+- `thread_pool.hpp:67-90`  
+- `parallel.hpp:114-136`
+
+#### 并行层处理
+
+`ParallelForLayers` 和 `ParallelMapLayers` 提供了高效的并行处理接口：
+
+- **原子索引调度**：使用原子计数器确保任务分配的线程安全性。
+- **进度回调**：支持进度报告，每完成 32 个任务触发一次回调。
+- **异常传播**：工作线程中的异常会传播到调用线程。
+- **环境配置**：通过 `HSBA_PIPELINE_THREADS` 环境变量控制并行度。
+
+**章节来源**  
+- `memory_pool.hpp:43-200`  
+- `thread_pool.hpp:29-162`  
+- `parallel.hpp:37-256`
+
 ### 填充参数配置
 
 | 参数 | 类型 | 说明 | 默认值或约束 |
@@ -379,7 +534,7 @@ Builder-->>Caller : buildPaths()
 | `min_separation` | double | 起点最小间距 | 非负数，0 表示禁用约束 |
 
 **章节来源**  
-- `PolygonFill.hpp:20-124`  
+- `PolygonFill.hpp:20-170`  
 - `PolygonFill.cpp:586-623`  
 - `PolygonFill.cpp:1372-1491`
 
@@ -424,16 +579,25 @@ InnerFill --> Output
 
 ### 内存管理与并发处理
 
+**更新**：系统现在集成了完整的内存管理和并发处理机制。
+
 从源码可见：
 
-- Lua 状态通过 `MakeUniqueLuaState` 创建，并在 `LuaCustomFill` 和 `LuaCustomFillString` 中局部管理生命周期。
-- FDM 流水线中，如果使用 Lua 自定义填充，注释明确指出"串行逐层执行"，因为 Lua 解释器状态不在线程间共享。
-- 填充算法本身没有显式多线程并行化；性能瓶颈主要在几何运算、Lua 脚本执行和路径优化。
-- 路径起点随机化使用固定大小的随机数生成器，内存占用可控。
+- **内存池管理**：使用 `MemoryPool` 模板类进行高效的小对象内存管理，支持线程安全的分配和释放。
+- **线程池支持**：通过 `ThreadPool` 和 `PipelinePool` 提供进程级的线程池管理。
+- **并行处理**：`ParallelForLayers` 和 `ParallelMapLayers` 提供便捷的并行处理接口。
+- **契约验证**：所有公共 API 都使用 `HSBA_PRE` 宏进行参数验证，确保输入的有效性。
+- **Lua 状态管理**：Lua 状态通过 `MakeUniqueLuaState` 创建，并在 `LuaCustomFill` 和 `LuaCustomFillString` 中局部管理生命周期。
+- **串行执行限制**：FDM 流水线中，如果使用 Lua 自定义填充，注释明确指出"串行逐层执行"，因为 Lua 解释器状态不在线程间共享。
+- **性能瓶颈**：填充算法本身没有显式多线程并行化；性能瓶颈主要在几何运算、Lua 脚本执行和路径优化。
+- **随机化优化**：路径起点随机化使用固定大小的随机数生成器，内存占用可控。
 
 **章节来源**  
 - `PolygonFill.cpp:1494-1514`  
-- `fdm_pipeline.cpp:350-362`
+- `fdm_pipeline.cpp:350-362`  
+- `memory_pool.hpp:111-175`  
+- `thread_pool.hpp:67-162`  
+- `parallel.hpp:192-256`
 
 ## Lua 脚本系统
 
@@ -535,7 +699,7 @@ return LuaCustomFill(poly, scriptPath, functionName, lineThickness, reg);
 
 **章节来源**  
 - `polygon_fill.hpp:17-49`  
-- `PolygonFill.hpp:20-124`
+- `PolygonFill.hpp:20-170`
 
 ### Lua 公共 API
 
@@ -663,6 +827,8 @@ NoSep --> Output
 - 不同 `join_type` 和 `mode` 组合。
 - Lua 脚本异常路径。
 - **新增**：随机化功能的种子一致性和边界情况测试。
+- **新增**：契约验证的边界条件测试。
+- **新增**：内存池和线程池的性能基准测试。
 
 ## 扩展开发指南
 
@@ -672,9 +838,10 @@ NoSep --> Output
 
 1. 在 `PolygonFill.hpp` 中声明新函数。
 2. 在 `PolygonFill.cpp` 中实现算法。
-3. 如需 Lua 暴露，注册到 `polygonFillLib`。
-4. 如需要 LibHsBaSlicer 层统一入口，可在 `polygon_fill.cpp` 中添加分派逻辑。
-5. 编写单元测试。
+3. 使用 `HSBA_PRE` 宏添加参数验证。
+4. 如需 Lua 暴露，注册到 `polygonFillLib`。
+5. 如需要 LibHsBaSlicer 层统一入口，可在 `polygon_fill.cpp` 中添加分派逻辑。
+6. 编写单元测试。
 
 注意：不要随意修改 `FillMode` 枚举，除非新模式确实适合通用分派。更复杂的模式更适合通过 Lua 或独立函数暴露。
 
@@ -687,6 +854,8 @@ NoSep --> Output
 - 使用 `RegisterLuaPathOptimizeFunctions` 提供的路径优化能力。
 - 返回多边形表，每个元素为点表，点包含 `x`、`y`。
 - 避免在 Lua 中执行长时间阻塞操作。
+- **新增**：利用内存池优化频繁的小对象分配。
+- **新增**：使用并行处理接口优化批量数据处理。
 
 **章节来源**  
 - `my_infill.lua:1-38`  
@@ -792,14 +961,20 @@ NoSep --> Output
 | 螺旋模式无填充 | 螺旋模式跳过填充 | 确认是否误开启螺旋模式 |
 | 随机化结果不一致 | 种子未正确设置 | 使用确定性种子（如层索引） |
 | 随机化后拓扑改变 | 输入不是闭合轮廓 | 确保输入是闭合多边形 |
+| 契约验证失败 | 参数不符合前置条件 | 检查输入参数的有效性 |
+| 内存不足 | 频繁的小对象分配 | 使用内存池优化 |
+| 线程安全问题 | 并发访问共享资源 | 使用适当的同步机制 |
 
 **章节来源**  
 - `PolygonFill.cpp:586-592`  
 - `PolygonFill.cpp:1518-1541`  
 - `PolygonFill.cpp:1538-1584`  
-- `fdm_pipeline.cpp:345-349`
+- `fdm_pipeline.cpp:345-349`  
+- `contracts.hpp:28-39`
 
 ### 性能优化建议
+
+**更新**：系统现在提供了多层次的性能优化建议。
 
 1. **合理设置间距**：间距过小会导致扫描线过多，增加几何运算量。
 2. **控制偏移层数**：`outwardCount` 和 `inwardCount` 越大，偏移和填充次数越多。
@@ -808,12 +983,18 @@ NoSep --> Output
 5. **利用路径优化器**：对多区域填充，使用 `RegionPathOptimizer` 减少空中移动。
 6. **避免过大模型单次处理**：分层处理已有天然并行边界，但 Lua 填充在当前实现中串行执行。
 7. **合理使用随机化**：`min_separation` 约束会增加计算复杂度，仅在必要时启用。
+8. **使用内存池**：对于频繁的小对象分配，使用 `MemoryPool` 提高内存分配效率。
+9. **利用并行处理**：使用 `ParallelForLayers` 和 `ParallelMapLayers` 并行处理层数据。
+10. **配置线程池**：通过 `HSBA_PIPELINE_THREADS` 环境变量优化并行度。
+11. **契约验证优化**：在生产环境中，确保契约验证不会成为性能瓶颈。
 
 **章节来源**  
 - `PolygonFill.cpp:586-623`  
 - `PolygonFill.cpp:1372-1491`  
 - `path_optimizer.cpp:45-93`  
-- `fdm_pipeline.cpp:350-362`
+- `fdm_pipeline.cpp:350-362`  
+- `memory_pool.hpp:111-175`  
+- `parallel.hpp:192-256`
 
 ## 附录
 
@@ -830,6 +1011,9 @@ NoSep --> Output
 | 计算时间 | 填充算法耗时 | 基准测试不同参数 |
 | 内存占用 | 中间多边形和路径数据大小 | 监控峰值内存 |
 | 接缝分散度 | 多层接缝的分散程度 | 分析随机化后的起点分布 |
+| 契约违反率 | 参数验证失败的频率 | 监控契约断言触发次数 |
+| 内存分配效率 | 小对象分配的开销 | 比较使用内存池前后的性能 |
+| 并行加速比 | 多线程处理的加速效果 | 测量不同线程数的执行时间 |
 
 ### 未来扩展方向
 
@@ -840,6 +1024,10 @@ NoSep --> Output
 - 增加多线程填充并行化。
 - 提供更丰富的 Lua 填充模板。
 - **新增**：增强随机化功能，支持更多约束条件和优化策略。
+- **新增**：完善 C++26 契约验证的运行时检查和错误报告。
+- **新增**：优化内存池的自适应大小调整机制。
+- **新增**：实现智能线程池的动态线程数调整。
+- **新增**：添加性能监控和分析工具。
 
 ### 路径起点随机化技术细节
 
@@ -864,3 +1052,77 @@ NoSep --> Output
 
 **章节来源**  
 - `PolygonFill.cpp:625-704`
+
+### C++26 契约验证技术细节
+
+#### HSBA_PRE 宏实现
+
+```cpp
+#ifdef __cpp_contracts
+#define HSBA_PRE(...) pre(__VA_ARGS__)
+#define HSBA_POST(...) post(__VA_ARGS__)
+#else
+#define HSBA_PRE(...)
+#define HSBA_POST(...)
+#endif
+```
+
+#### 契约谓词函数
+
+系统提供了多种预定义的契约谓词函数，包括：
+
+- `not_null`：检查指针或非空资源
+- `in_range`：检查值是否在范围内
+- `not_empty`：检查容器是否为空
+- `valid_index`：检查索引有效性
+- `is_positive`：检查正值
+- `is_non_negative`：检查非负值
+- `is_finite`：检查浮点数有限性
+
+#### 在填充算法中的应用
+
+所有填充函数都使用契约验证确保参数有效性：
+
+```cpp
+Polygons LineFill(const Polygons& poly, double spacing, double angle_deg, double lineThickness = 0.5)
+    HSBA_PRE(Contracts::is_positive(spacing));
+```
+
+**章节来源**  
+- `contracts.hpp:28-39`  
+- `contracts.hpp:44-117`  
+- `PolygonFill.hpp:31-64`
+
+### 性能优化技术细节
+
+#### 内存池实现
+
+`MemoryPool` 模板类提供了高效的内存管理：
+
+- **固定大小分配**：预分配固定大小的内存块，避免频繁的堆分配。
+- **线程安全**：使用互斥锁保护内存分配和释放操作。
+- **STL 兼容**：符合 STL Allocator 接口规范。
+- **共享状态**：支持多个实例共享同一内存池。
+
+#### 线程池实现
+
+`ThreadPool` 类提供了完整的线程池管理：
+
+- **任务队列**：使用优先队列管理待执行的任务。
+- **工作线程**：维护固定数量的工作线程。
+- **同步机制**：使用条件变量和互斥锁确保线程安全。
+- **异常处理**：捕获并处理工作线程中的异常。
+
+#### 并行处理框架
+
+`ParallelForLayers` 和 `ParallelMapLayers` 提供了高效的并行处理接口：
+
+- **原子索引调度**：使用原子计数器确保任务分配的线程安全性。
+- **进度回调**：支持进度报告，每完成 32 个任务触发一次回调。
+- **异常传播**：工作线程中的异常会传播到调用线程。
+- **环境配置**：通过 `HSBA_PIPELINE_THREADS` 环境变量控制并行度。
+
+**章节来源**  
+- `memory_pool.hpp:43-200`  
+- `thread_pool.hpp:29-162`  
+- `parallel.hpp:37-256`

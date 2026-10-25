@@ -1,22 +1,31 @@
 # 参数存储系统 (ParamStore)
 
+## 更新摘要
+**变更内容**   
+- 新增 SQL 注入防护机制，通过 ValidateSqlIdentifier 函数实现标识符白名单验证
+- 增强 ResolveTable、List、Delete 操作中的表名和列名验证
+- 改进 JSON WHERE 子句处理中的列名验证逻辑
+- 添加完整的安全测试用例覆盖 SQL 注入攻击场景
+
 ## 目录
 1. [简介](#简介)
 2. [项目结构](#项目结构)
 3. [核心组件](#核心组件)
 4. [架构总览](#架构总览)
 5. [详细组件分析](#详细组件分析)
-6. [依赖关系分析](#依赖关系分析)
-7. [性能与复杂度](#性能与复杂度)
-8. [使用示例与最佳实践](#使用示例与最佳实践)
-9. [故障排除指南](#故障排除指南)
-10. [结论](#结论)
+6. [安全增强与 SQL 注入防护](#安全增强与-sql-注入防护)
+7. [依赖关系分析](#依赖关系分析)
+8. [性能与复杂度](#性能与复杂度)
+9. [使用示例与最佳实践](#使用示例与最佳实践)
+10. [故障排除指南](#故障排除指南)
+11. [结论](#结论)
 
 ## 简介
-ParamStore 是 HsBaSlicer 中面向“流水线配置对象”的参数持久化子系统。它以 `Utils::AnyObject` 为统一入口，通过反射遍历配置结构体字段，将数据映射到 SQL 宽表；同时提供完整的 CRUD、事务化批量保存、加密列存储、进度回调和迁移钩子能力。其设计目标是：
+ParamStore 是 HsBaSlicer 中面向"流水线配置对象"的参数持久化子系统。它以 `Utils::AnyObject` 为统一入口，通过反射遍历配置结构体字段，将数据映射到 SQL 宽表；同时提供完整的 CRUD、事务化批量保存、加密列存储、进度回调和迁移钩子能力。**最新的安全增强**引入了严格的 SQL 注入防护机制，确保所有 SQL 标识符（表名、列名）都经过白名单验证，防止恶意输入破坏数据库结构。其设计目标是：
 - 以类型安全的反射机制驱动字段序列化与反序列化；
 - 屏蔽 SQLite / MySQL / PostgreSQL 差异；
 - 在启用密钥时，将业务字段折叠进自描述二进制列并做 AES-256-CBC 加密；
+- **提供全面的 SQL 注入防护，拒绝非法的 SQL 标识符**；
 - 保证错误不被吞掉，调用方可根据 `last_error` 或异常进行恢复。
 
 ## 项目结构
@@ -29,6 +38,7 @@ PS --> REFLECT["ParamReflect<br/>TypeInfo 注册与字段映射"]
 PS --> CODEC["ParamCodec<br/>列映射二进制编解码"]
 PS --> CIPHER["Cipher::Encrypt<br/>AES-256-CBC 加解密"]
 PS --> SQLA["ISQLAdapter<br/>SQLite/MySQL/PostgreSQL 抽象"]
+PS --> VALIDATE["ValidateSqlIdentifier<br/>SQL 注入防护"]
 SQLA --> SQLITE["SQLiteAdapter"]
 SQLA --> MYSQL["MySQLAdapter"]
 SQLA --> PGSQL["PostgreSQLAdapter"]
@@ -40,9 +50,10 @@ SQLA --> PGSQL["PostgreSQLAdapter"]
 - `param_reflect.hpp:378-415`
 - `param_codec.hpp:22-35`
 - `sql_adapter.hpp:36-129`
+- `param_store.cpp:43-51`
 
 **章节来源**
-- `param_store.hpp:1-125`
+- `param_store.hpp:1-128`
 - `param_schema.hpp:1-104`
 - `param_reflect.hpp:1-419`
 - `param_codec.hpp:1-39`
@@ -55,6 +66,7 @@ SQLA --> PGSQL["PostgreSQLAdapter"]
 - **ParamCodec**：对列映射做紧凑的二进制编码/解码，作为加密列的载体。
 - **Cipher::Encrypt**：基于 OpenSSL 实现 AES-256-CBC 等对称加密接口。
 - **ISQLAdapter 及具体实现**：统一封装 SQLite / MySQL / PostgreSQL 的连接、查询、插入、更新、删除、建表等操作。
+- **ValidateSqlIdentifier**：**新增**的 SQL 注入防护函数，验证 SQL 标识符符合白名单规则。
 
 **章节来源**
 - `param_store.hpp:33-121`
@@ -63,28 +75,36 @@ SQLA --> PGSQL["PostgreSQLAdapter"]
 - `param_codec.hpp:22-35`
 - `encrypt.hpp:18-76`
 - `sql_adapter.hpp:36-129`
+- `param_store.cpp:43-51`
 
 ## 架构总览
-ParamStore 的核心流程围绕“验证 → 反射 → 类型收敛 → 可选加密 → Upsert/Select/Update/Delete”展开。
+ParamStore 的核心流程围绕"验证 → 反射 → 类型收敛 → 可选加密 → Upsert/Select/Update/Delete"展开，**新增 SQL 标识符验证层**。
 
 ```mermaid
 sequenceDiagram
 participant Caller as "调用方"
 participant Store as "ParamStore"
+participant Validate as "ValidateSqlIdentifier"
 participant Schema as "ParamSchema"
 participant Reflect as "ParamReflect"
 participant Codec as "ParamCodec"
 participant Cipher as "Cipher : : Encrypt"
 participant DB as "ISQLAdapter"
 Caller->>Store : EnsureSchema()
+Store->>Validate : ValidateSqlIdentifier("ResolveTable", tableName)
+alt 表名非法
+Validate-->>Store : 抛出 SQLAdapterInvalidArgumentError
+else 表名合法
 Store->>Reflect : RegisterPipelineConfigTypes()
 Store->>Schema : forConfig(TypeInfo*)
 Store->>DB : ExistenceCheck(table)
 alt 表不存在
 Store->>DB : CreateStatement(table, backend)
 end
+end
 Caller->>Store : Save(table, key, cfg)
 Store->>Store : Validate(cfg)
+Store->>Validate : ValidateSqlIdentifier("Save", tableName)
 Store->>Reflect : ForeachField -> FieldToAny
 alt FileTransfer 特殊列
 Store->>Store : 构建 JSON TEXT file_paths
@@ -96,15 +116,6 @@ Store->>DB : Insert/Update with param_blob
 else 明文宽表
 Store->>DB : Insert/Update with per-field columns
 end
-Caller->>Store : Load(table, key, outCfg, arena)
-Store->>DB : Select by param_key
-alt 存在 param_blob
-Store->>Cipher : aes256_cbc_decrypt(blob, key)
-Store->>Codec : DecodeColumns(cipher)
-Store->>Store : AnyToField -> outCfg
-else 明文列
-Store->>Store : AnyToField -> outCfg
-end
 ```
 
 **图表来源**
@@ -113,6 +124,7 @@ end
 - `param_schema.cpp:152-210`
 - `param_codec.cpp:61-105`
 - `encrypt.cpp:60-138`
+- `param_store.cpp:43-51`
 
 ## 详细组件分析
 
@@ -125,7 +137,7 @@ ParamStore 是用户直接使用的 API 门面。它持有数据库适配器引�
 - 批量保存：`SaveBatch` 包裹显式事务，失败回滚。
 - 读取：`Load` 支持明文宽表和加密 blob 两种路径。
 - 列表：`List` 解析 JSON where 条件并返回匹配的 `param_key`。
-- 增量更新：`Update` 支持明文列更新和加密 blob 的“读-解-改-重加密”循环。
+- 增量更新：`Update` 支持明文列更新和加密 blob 的"读-解-改-重加密"循环。
 - 删除：`Delete` 按 `param_key` 删除并返回是否命中。
 - 错误处理：`Guard` 捕获 `RuntimeError`，写入 `last_error_` 后重新抛出。
 - 进度与迁移：`Raise` 触发进度回调；`SetMigrationHook` 保留迁移函数指针（当前仅轻量保留）。
@@ -351,6 +363,93 @@ end
 - `param_store.cpp:436-519`
 - `param_store.cpp:522-540`
 
+## 安全增强与 SQL 注入防护
+
+**新增功能**：ParamStore 现在实现了全面的 SQL 注入防护机制，通过 `ValidateSqlIdentifier` 函数对所有 SQL 标识符进行严格验证。
+
+### ValidateSqlIdentifier 函数
+`ValidateSqlIdentifier` 是新增的核心安全函数，用于验证 SQL 标识符（表名、列名）是否符合白名单规则：
+
+```cpp
+void ValidateSqlIdentifier(std::string_view what, const std::string& name)
+{
+    static const std::regex identifierPattern("[A-Za-z_][A-Za-z0-9_]{0,63}");
+    if (!std::regex_match(name, identifierPattern))
+    {
+        throw SQL::SQLAdapterInvalidArgumentError(std::string("ParamStore::") + std::string(what) +
+                                                  ": illegal SQL identifier: '" + name + "'");
+    }
+}
+```
+
+该函数使用正则表达式 `[A-Za-z_][A-Za-z0-9_]{0,63}` 验证标识符：
+- 必须以字母或下划线开头
+- 只能包含字母、数字和下划线
+- 长度限制在 64 字符以内
+- 拒绝引号、分号、空格等危险字符
+
+### 增强的表名验证
+所有涉及表名的操作现在都会调用 `ValidateSqlIdentifier`：
+
+- **ResolveTable**：验证用户提供的表名
+- **Save**：通过 ResolveTable 间接验证表名
+- **Load**：通过 ResolveTable 间接验证表名  
+- **Update**：通过 ResolveTable 间接验证表名
+- **Delete**：直接验证表名
+- **List**：直接验证表名
+
+### 增强的列名验证
+**List 操作的 JSON WHERE 子句**现在也进行了列名验证：
+
+```cpp
+for (auto it = doc.MemberBegin(); it != doc.MemberEnd(); ++it)
+{
+    // JSON member names become WHERE column names in the concatenated clause.
+    std::string colName(it->name.GetString(), it->name.GetStringLength());
+    ValidateSqlIdentifier("List", colName);
+    where[std::move(colName)] = JsonValueToAny(it->value);
+}
+```
+
+这确保了 JSON WHERE 子句中的键名（即列名）不会被用作 SQL 注入攻击向量。
+
+### 安全测试覆盖
+完整的测试用例覆盖了各种 SQL 注入攻击场景：
+
+```cpp
+// 表名注入攻击测试
+const std::string evil = R"(x'; DROP TABLE hsba_param_fdm; --)";
+
+// 所有操作都应拒绝恶意表名
+BOOST_CHECK_THROW(store.Save(evil, "k1", obj), SQL::SQLAdapterInvalidArgumentError);
+BOOST_CHECK_THROW(store.Load(evil, "k1", AnyObject(GetTypeInfo<HsBaFdmPipelineConfig_t>(), &out), arena),
+                  SQL::SQLAdapterInvalidArgumentError);
+BOOST_CHECK_THROW(store.Update(evil, "k1", obj, {"wall_count"}), SQL::SQLAdapterInvalidArgumentError);
+BOOST_CHECK_THROW(store.Delete(evil, "k1"), SQL::SQLAdapterInvalidArgumentError);
+BOOST_CHECK_THROW(store.List(evil, ""), SQL::SQLAdapterInvalidArgumentError);
+
+// JSON WHERE 列名注入测试
+BOOST_CHECK_THROW(store.List("hsba_param_fdm", R"({"a'; DROP TABLE hsba_param_fdm; --":1})"),
+                  SQL::SQLAdapterInvalidArgumentError);
+
+// 正常操作不受影响
+BOOST_CHECK(store.Save("hsba_param_fdm", "ok1", obj) > 0);
+BOOST_CHECK_NO_THROW(store.List("hsba_param_fdm", R"({"wall_count":3})"));
+```
+
+### 安全防护策略
+1. **白名单验证**：所有 SQL 标识符必须符合严格的命名规范
+2. **参数绑定**：业务数据（如 key 和字段值）始终使用参数绑定，避免注入
+3. **早期拒绝**：在 SQL 语句构建前就拒绝非法标识符
+4. **全面覆盖**：所有可能暴露 SQL 标识符的 API 都进行了验证
+
+**章节来源**
+- `param_store.cpp:43-51`
+- `param_store.cpp:152-168`
+- `param_store.cpp:420-456`
+- `param_store.cpp:544-564`
+- `param_store_test.cpp:658-706`
+
 ## 依赖关系分析
 
 ```mermaid
@@ -360,47 +459,52 @@ A --> C["ParamReflect"]
 A --> D["ParamCodec"]
 A --> E["Cipher::Encrypt"]
 A --> F["ISQLAdapter"]
-F --> G["SQLiteAdapter"]
-F --> H["MySQLAdapter"]
-F --> I["PostgreSQLAdapter"]
+A --> G["ValidateSqlIdentifier"]
+F --> H["SQLiteAdapter"]
+F --> I["MySQLAdapter"]
+F --> J["PostgreSQLAdapter"]
 ```
 
 **图表来源**
 - `param_store.hpp:22-26`
 - `param_store.cpp:16-17`
 - `sql_adapter.hpp:216-328`
+- `param_store.cpp:43-51`
 
 耦合与内聚：
 - ParamStore 高内聚地封装了配置持久化的完整生命周期；
 - 通过 ISQLAdapter 解耦具体数据库实现；
 - 通过 ParamSchema 解耦 DDL 方言；
 - 通过 ParamReflect 解耦具体配置结构体；
-- 通过 ParamCodec 和 Cipher 解耦加密列格式与算法。
+- 通过 ParamCodec 和 Cipher 解耦加密列格式与算法；
+- **通过 ValidateSqlIdentifier 解耦 SQL 注入防护逻辑**。
 
 潜在风险：
 - 反射注册必须与结构体字段保持一致；
 - 加密密钥不一致会导致历史数据不可读；
-- 批量事务中回滚失败被吞掉，但原始异常仍向上抛出。
+- 批量事务中回滚失败被吞掉，但原始异常仍向上抛出；
+- **SQL 标识符验证失败会抛出 SQLAdapterInvalidArgumentError 异常**。
 
 **章节来源**
 - `param_store.hpp:22-26`
 - `param_store.cpp:16-17`
 - `sql_adapter.hpp:216-328`
+- `param_store.cpp:43-51`
 
 ## 性能与复杂度
 - 反射与类型收敛：每次 Save/Load 都会遍历字段，时间复杂度约为 O(F)，F 为字段数；
 - 加密路径：Save 增加一次 `EncodeColumns` 和一次 AES 加密，Load/Update 增加解密和解码；
 - 批量事务：N 条记录的事务开销显著低于 N 次独立提交；
 - 数据库层：ISQLAdapter 使用预编译语句绑定参数，避免字符串拼接注入风险；
+- **SQL 标识符验证：正则表达式匹配的时间复杂度为 O(N)，N 为标识符长度**；
 - 内存：`StringArena` 用于承载 `const char*` 字段的生命期，需由调用方确保存活。
 
 优化建议：
 - 对超大配置对象可考虑分片保存；
 - 对频繁更新的字段可使用 `Update` 而非全量 Save；
 - 加密密钥应缓存于安全位置，避免重复派生开销；
-- 对大批量 List 查询应结合 whereJson 缩小结果集。
-
-[本节为通用性能讨论，不直接分析具体文件]
+- 对大批量 List 查询应结合 whereJson 缩小结果集；
+- **合理设计表名和列名，避免过长的标识符名称**。
 
 ## 使用示例与最佳实践
 
@@ -455,29 +559,47 @@ F --> I["PostgreSQLAdapter"]
 - `param_store.hpp:86-99`
 - `encrypt.cpp:60-138`
 
+### SQL 注入防护最佳实践
+- **始终使用合法的表名和列名**：遵循 `[A-Za-z_][A-Za-z0-9_]{0,63}` 命名规范
+- **避免动态拼接 SQL 标识符**：使用参数绑定处理业务数据
+- **验证用户输入的 JSON WHERE 子句**：确保列名合法
+- **捕获 SQLAdapterInvalidArgumentError 异常**：处理标识符验证失败的情况
+
+参考路径：
+- `param_store.cpp:43-51`
+- `param_store_test.cpp:658-706`
+
 **章节来源**
 - `param_store.cpp:132-185`
 - `param_store.cpp:187-394`
 - `param_store.cpp:281-326`
 - `param_store.hpp:86-99`
 - `encrypt.cpp:60-138`
+- `param_store.cpp:43-51`
+- `param_store_test.cpp:658-706`
 
 ## 故障排除指南
 
 常见问题与定位方式：
-- “config type not registered”：传入的 `AnyObject` 类型未在 `param_reflect.hpp` 中注册；
-- “table name required”：`List` 或 `Delete` 未传 table；
-- “whereJson must be a JSON object”：`List` 的 where 条件不是合法 JSON 对象；
-- “row is encrypted but no crypto key is set”：读取加密数据但未设置密钥；
-- “encryption failed / decryption failed”：密钥错误或数据损坏；
-- “row vanished after insert”：插入后查询不到对应行，可能是并发或底层异常；
-- “unknown tag”：`EnsureTable` 传入未知 tag；
-- “unknown ISQLAdapter implementation”：后端检测失败。
+- "config type not registered"：传入的 `AnyObject` 类型未在 `param_reflect.hpp` 中注册；
+- "table name required"：`List` 或 `Delete` 未传 table；
+- "whereJson must be a JSON object"：`List` 的 where 条件不是合法 JSON 对象；
+- "row is encrypted but no crypto key is set"：读取加密数据但未设置密钥；
+- "encryption failed / decryption failed"：密钥错误或数据损坏；
+- "row vanished after insert"：插入后查询不到对应行，可能是并发或底层异常；
+- "unknown tag"：`EnsureTable` 传入未知 tag；
+- "unknown ISQLAdapter implementation"：后端检测失败；
+- **"illegal SQL identifier"**：**新增**：表名或列名不符合白名单规则，包含非法字符；
+- **"ParamStore::Save: config type not registered"**：Save 操作中配置类型未注册。
+
+**新增错误类型**：
+- `SQLAdapterInvalidArgumentError`：当 SQL 标识符验证失败时抛出，包含具体的操作名称和非法标识符信息。
 
 错误传播策略：
 - 所有业务异常均通过 `Guard` 记录到 `last_error_` 后重新抛出；
 - 上层应捕获 `SQL::SQLAdapterError` 或其子类；
-- 批量事务失败时优先关注原始异常，回滚失败被有意忽略。
+- 批量事务失败时优先关注原始异常，回滚失败被有意忽略；
+- **SQL 标识符验证失败会立即抛出异常，阻止潜在的 SQL 注入攻击**。
 
 **章节来源**
 - `param_store.cpp:102-122`
@@ -488,13 +610,16 @@ F --> I["PostgreSQLAdapter"]
 - `param_store.cpp:397-433`
 - `param_store.cpp:436-519`
 - `param_store.cpp:522-540`
+- `param_store.cpp:43-51`
 
 ## 结论
-ParamStore 提供了一个类型安全、可扩展、可加密、可观测的参数持久化方案。它通过反射驱动字段映射，屏蔽多后端差异，并以事务化批量操作提升吞吐。对于敏感配置，可在启用密钥后将业务字段整体加密存储，同时保留元数据列用于查询与列表。使用时应重点关注：
+ParamStore 提供了一个类型安全、可扩展、可加密、可观测且**具备全面 SQL 注入防护**的参数持久化方案。它通过反射驱动字段映射，屏蔽多后端差异，并以事务化批量操作提升吞吐。对于敏感配置，可在启用密钥后将业务字段整体加密存储，同时保留元数据列用于查询与列表。**最新的安全增强**通过 `ValidateSqlIdentifier` 函数对所有 SQL 标识符进行严格白名单验证，有效防止 SQL 注入攻击。使用时应重点关注：
 - 正确注册配置类型；
 - 合理选择 table 与 key；
 - 在加密场景下管理密钥一致性；
 - 使用批量接口减少事务开销；
-- 捕获并处理 SQL 适配器异常。
+- 捕获并处理 SQL 适配器异常；
+- **确保所有 SQL 标识符符合白名单命名规范**；
+- **警惕用户输入的 JSON WHERE 子句中的列名**。
 
 [本节为总结性内容，不直接分析具体文件]

@@ -63,6 +63,7 @@
 - [Path Optimization](Core-Modules-Path-Generation-paths_,-LibHsBaSlicer_Path_-Path-Optimization)
 - [Robot Path Output](Core-Modules-Path-Generation-paths_,-LibHsBaSlicer_Path_-Robot-Path-Output)
 - [Spiral/Vase Mode Support](Core-Modules-Path-Generation-paths_,-LibHsBaSlicer_Path_-Spiral_Vase-Mode-Support)
+- [REST API Server](Core-Modules-REST-API-Server)
 - [FDM Support Generation](Core-Modules-Support-Structure-System-support_-FDM-Support-Generation)
 - [Lua Support Scripting Interface](Core-Modules-Support-Structure-System-support_-Lua-Support-Scripting-Interface)
 - [Overhang Detection Algorithms](Core-Modules-Support-Structure-System-support_-Overhang-Detection-Algorithms)
