@@ -5,7 +5,7 @@
 - [Appendix](Appendix)
 - [Architecture Overview](Architecture-Overview)
 - [Core Concepts](Core-Concepts)
-- [Deployment Troubleshooting & FAQ](Deployment-Troubleshooting--FAQ)
+- [Build the container image](Deployment-Troubleshooting--FAQ)
 - [Development Testing & Contribution](Development-Testing--Contribution)
 - [Overview & Getting Started](Overview--Getting-Started)
 
