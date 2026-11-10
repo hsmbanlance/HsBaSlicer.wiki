@@ -66,7 +66,7 @@ Welcome to the HsBaSlicer project wiki. HsBaSlicer is a C++20-based slicing engi
 - [SLA Support Generation](Core-Modules-Support-Structure-System-support_-SLA-Support-Generation)
 - [Support Configuration System](Core-Modules-Support-Structure-System-support_-Support-Configuration-System)
 - [Support Structure System (support/)](Core-Modules-Support-Structure-System-support_-Support-Structure-System-support_)
-- [Build the container image](Deployment-Troubleshooting--FAQ)
+- [Build the container image with enhanced reliability](Deployment-Troubleshooting--FAQ)
 - [Development Testing & Contribution](Development-Testing--Contribution)
 - [Advanced Examples](Examples--Samples-Advanced-Examples-Advanced-Examples)
 - [Custom Pipeline Implementation](Examples--Samples-Advanced-Examples-Custom-Pipeline-Implementation-Custom-Pipeline-Implementation)

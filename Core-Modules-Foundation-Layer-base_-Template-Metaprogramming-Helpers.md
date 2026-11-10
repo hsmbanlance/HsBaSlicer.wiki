@@ -1,5 +1,12 @@
 # Template Metaprogramming Helpers
 
+## Update Summary
+**Changes Made**
+- Added new section documenting MakeArithmeticJson and ArithmeticFromJson helper functions for cross-platform arithmetic type normalization
+- Updated JSON serialization architecture to include RapidJSON integration and arithmetic type handling
+- Enhanced performance considerations with cross-platform compatibility details
+- Updated dependency analysis to include struct_json.hpp and its relationship to other components
+
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Project Structure](#project-structure)
@@ -13,20 +20,22 @@
 10. [Appendices](#appendices)
 
 ## Introduction
-This document explains the template metaprogramming helpers in HsBaSlicer’s base directory that enable generic programming, reduce code duplication, and provide type-safe conversions between different data representations. The focus is on:
+This document explains the template metaprogramming helpers in HsBaSlicer's base directory that enable generic programming, reduce code duplication, and provide type-safe conversions between different data representations. The focus is on:
 - TupleEach for iterating over tuple elements with parameter unpacking support
 - StaticReflect for compile-time introspection and automatic serialization scaffolding
 - Boost/Standard library conversion utilities for interoperability between std::optional/std::variant and boost::optional/boost::variant variants
+- Cross-platform arithmetic type normalization through RapidJSON integration
 
 These tools rely on modern C++ features such as concepts, constexpr if, fold expressions, index sequences, and user-defined literals to keep implementations concise and efficient.
 
 ## Project Structure
-The relevant headers live under base/:
+The relevant headers live under base/ and utils/:
 - tuple_each.hpp: tuple iteration utility
 - static_reflect.hpp: compile-time reflection primitives and Reflector
 - boost_std_convert.hpp: conversions between Boost and Standard optional/variant types
 - template_helper.hpp: foundational utilities including TemplateString, Overloaded, enum helpers, named pointers, and formatting
 - concepts.hpp: reusable C++20 concepts used by other utilities
+- struct_json.hpp: JSON serialization support with cross-platform arithmetic type normalization
 
 ```mermaid
 graph TB
@@ -34,16 +43,20 @@ A["base/tuple_each.hpp"] --> B["base/template_helper.hpp"]
 C["base/static_reflect.hpp"] --> D["base/concepts.hpp"]
 C --> B
 E["base/boost_std_convert.hpp"] --> F["Boost libraries"]
-G["static_tests/base_static_tests.cpp"] --> A
+G["utils/struct_json.hpp"] --> H["RapidJSON"]
+G --> C
 G --> B
-H["tests/BoostStdConvert/boost_std_convert_test.cpp"] --> E
-I["tests/ConfigMap/json_convert_test.cpp"] --> C
+I["static_tests/base_static_tests.cpp"] --> A
+I --> B
+J["tests/BoostStdConvert/boost_std_convert_test.cpp"] --> E
+K["tests/ConfigMap/json_convert_test.cpp"] --> G
 ```
 
 ## Core Components
 - TupleEach: Applies a callable to each element of a tuple, forwarding extra arguments to the callable. It returns either void (if all calls return void) or a tuple of results.
 - StaticReflect: Provides FieldInfo and MethodInfo descriptors, a Reflectable concept, and a Reflector class to access fields/methods by index or name at compile time.
 - Boost/Standard Conversion Utilities: Functions to convert between std::optional and boost::optional, and between std::variant, boost::variant, and boost::variant2::variant.
+- RapidJSON Integration: Cross-platform arithmetic type normalization through MakeArithmeticJson and ArithmeticFromJson functions that solve template ambiguity issues on LP64 platforms.
 
 These components are designed to be header-only, constexpr-friendly where possible, and to leverage C++20 concepts and compile-time string handling via TemplateString.
 
@@ -53,6 +66,7 @@ The helpers form a small but powerful metaprogramming layer:
 - tuple_each.hpp depends on template_helper.hpp for compile-time string literals and helper utilities.
 - static_reflect.hpp depends on concepts.hpp and template_helper.hpp to define reflectable types and runtime-free introspection.
 - boost_std_convert.hpp provides interoperability functions without depending on the rest of the metaprogramming layer.
+- struct_json.hpp integrates with RapidJSON and uses StaticReflect for automatic serialization, providing cross-platform arithmetic type normalization.
 
 ```mermaid
 classDiagram
@@ -87,11 +101,23 @@ class Converters {
 +CopyToBoostVariant()
 +CopyToBoostVariant2()
 }
+class ArithmeticHelpers {
++MakeArithmeticJson(value)
++ArithmeticFromJson(json)
+}
+class JsonSerialization {
++to_json(value)
++from_json(json)
++write_json(stream, value)
++read_json(stream)
+}
 TupleEach --> TemplateString : "uses _ts literals"
 FieldInfo --> TemplateString : "uses _ts literals"
 MethodInfo --> TemplateString : "uses _ts literals"
 Reflector --> FieldInfo : "iterates"
 Reflector --> MethodInfo : "iterates"
+JsonSerialization --> ArithmeticHelpers : "normalizes types"
+JsonSerialization --> Reflector : "serializes fields"
 ```
 
 ## Detailed Component Analysis
@@ -177,6 +203,38 @@ Error handling and safety:
 - Index-based accessors include static_assert checks to ensure indices are within bounds.
 - Method lookup by name recursively compares names and fails compilation if not found.
 
+### Cross-Platform Arithmetic Type Normalization
+The new MakeArithmeticJson and ArithmeticFromJson functions provide cross-platform arithmetic type normalization for RapidJSON integration:
+
+**Problem Solved**: On LP64 platforms (Linux/macOS), int64_t is typedef'd to long, causing template ambiguity when RapidJSON tries to construct values from arbitrary arithmetic types. Multiple equally-ranked conversions exist, making AddMember/PushBack ambiguous and Get<T> incomplete.
+
+**Solution**: Normalize all arithmetic types to specific RapidJSON-compatible types:
+- bool → rapidjson::Value(bool)
+- floating-point → rapidjson::Value(double)
+- signed integers → rapidjson::Value(int64_t)
+- unsigned integers → rapidjson::Value(uint64_t)
+
+```mermaid
+flowchart TD
+Input["Arithmetic Value T"] --> CheckBool{"Is bool?"}
+CheckBool --> |Yes| BoolPath["rapidjson::Value(bool)"]
+CheckBool --> |No| CheckFloat{"Is floating point?"}
+CheckFloat --> |Yes| FloatPath["rapidjson::Value(double)"]
+CheckFloat --> |No| CheckSigned{"Is signed?"}
+CheckSigned --> |Yes| SignedPath["rapidjson::Value(int64_t)"]
+CheckSigned --> |No| UnsignedPath["rapidjson::Value(uint64_t)"]
+BoolPath --> Output["Normalized JSON Value"]
+FloatPath --> Output
+SignedPath --> Output
+UnsignedPath --> Output
+```
+
+Usage throughout the JSON serialization system:
+- Direct field serialization: `struct_json.hpp:195`
+- Range/array element serialization: `struct_json.hpp:230`
+- Optional field serialization: `struct_json.hpp:311`
+- Deserialization back to original types: `struct_json.hpp:394`
+
 ### Boost/Standard Library Conversion Utilities
 The conversion utilities provide safe, explicit conversions between:
 - std::optional and boost::optional
@@ -216,6 +274,7 @@ Test coverage demonstrates round-trip correctness and cross-library compatibilit
 - tuple_each.hpp depends on template_helper.hpp for compile-time string literals and helper utilities.
 - static_reflect.hpp depends on concepts.hpp and template_helper.hpp for type constraints and TemplateString.
 - boost_std_convert.hpp depends only on standard and Boost headers; it does not depend on the other metaprogramming helpers.
+- struct_json.hpp depends on RapidJSON, StaticReflect, concepts, and template_helper for comprehensive JSON serialization with cross-platform arithmetic type normalization.
 
 ```mermaid
 graph LR
@@ -223,6 +282,10 @@ TH["template_helper.hpp"] --> TE["tuple_each.hpp"]
 TH --> SR["static_reflect.hpp"]
 CN["concepts.hpp"] --> SR
 BS["boost_std_convert.hpp"] -.-> BL["Boost Libraries"]
+SJ["struct_json.hpp"] --> RJ["RapidJSON"]
+SJ --> SR
+SJ --> TH
+SJ --> CN
 ```
 
 ## Performance Considerations
@@ -230,8 +293,8 @@ BS["boost_std_convert.hpp"] -.-> BL["Boost Libraries"]
 - Zero-cost abstractions: TupleEach uses fold expressions and index sequences to avoid dynamic loops; StaticReflect avoids RTTI and uses compile-time metadata.
 - Visitor-based conversions: Variant conversions use visitors to minimize branching and maintain performance.
 - Concept constraints: Using concepts improves error messages and reduces template instantiation bloat by failing early when constraints are not met.
-
-[No sources needed since this section provides general guidance]
+- Cross-platform optimization: MakeArithmeticJson and ArithmeticFromJson eliminate template ambiguity at compile time, preventing runtime performance penalties from complex overload resolution.
+- RapidJSON integration: Direct manipulation of RapidJSON values avoids intermediate object creation and maintains memory efficiency.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -243,21 +306,22 @@ Common issues and resolutions:
   - Reference: `static_reflect.hpp:157-182`
 - Conversion failures: For optional/variant conversions, ensure the source and destination types are compatible and the active variant alternative exists.
   - Reference: `boost_std_convert_test.cpp:8-54`
+- RapidJSON arithmetic type ambiguity: When encountering template ambiguity errors on LP64 platforms, ensure you're using the provided MakeArithmeticJson and ArithmeticFromJson functions rather than direct RapidJSON constructors.
+  - Reference: `struct_json.hpp:71-105`
 
 ## Conclusion
-HsBaSlicer’s base metaprogramming helpers provide a robust foundation for generic programming:
+HsBaSlicer's base metaprogramming helpers provide a robust foundation for generic programming:
 - TupleEach simplifies tuple iteration and parameter unpacking with modern C++ features.
 - StaticReflect offers compile-time introspection and supports automatic serialization through structured metadata.
 - Conversion utilities bridge Boost and Standard libraries safely and efficiently.
+- Cross-platform arithmetic type normalization ensures reliable JSON serialization across different platforms and architectures.
 
-Together, they reduce boilerplate, enforce type safety, and enable scalable, maintainable code across the project.
-
-[No sources needed since this section summarizes without analyzing specific files]
+Together, they reduce boilerplate, enforce type safety, and enable scalable, maintainable code across the project with proper handling of platform-specific type differences.
 
 ## Appendices
 
 ### Modern C++ Features Used
-- Concepts: Used in concepts.hpp and reflected in StaticReflect’s Reflectable concept.
+- Concepts: Used in concepts.hpp and reflected in StaticReflect's Reflectable concept.
   - Reference: `concepts.hpp:1-270`, `static_reflect.hpp:99-107`
 - constexpr if and fold expressions: Used in TupleEach to handle void vs non-void return types and iterate tuples.
   - Reference: `tuple_each.hpp:27-50`
@@ -265,3 +329,5 @@ Together, they reduce boilerplate, enforce type safety, and enable scalable, mai
   - Reference: `template_helper.hpp:725-736`
 - Index sequences: Used in TupleEach and Reflector for compile-time iteration.
   - Reference: `tuple_each.hpp:27-50`, `static_reflect.hpp:119-182`
+- Type traits and SFINAE: Used extensively in MakeArithmeticJson and ArithmeticFromJson for compile-time type discrimination.
+  - Reference: `struct_json.hpp:77-105`

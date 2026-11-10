@@ -2,11 +2,12 @@
 
 ## Update Summary
 **Changes Made**
-- Added comprehensive testing infrastructure section covering integration tests for slice UI, end-to-end tests for web server, and unit tests for new components
-- Updated CI/CD pipeline documentation to include automated testing workflows
-- Enhanced testing framework documentation with Google Test and Boost.Test coverage
-- Added detailed coverage of REST API endpoint testing and GUI component testing
-- Included Node.js-based integration testing for web console functionality
+- Enhanced CMake build system documentation with comprehensive multi-platform preset coverage including x64-debug, x64-release for Windows, macos-release for macOS, android-release for Android, and ios-release for iOS builds
+- Added detailed preset descriptions and IDE integration guidance for all supported platforms
+- Updated development environment setup to reflect the new comprehensive preset structure
+- Enhanced testing framework documentation with improved CI/CD pipeline coverage
+- Added detailed coverage of REST API feature detection and cpp-httplib integration
+- Updated troubleshooting guide with platform-specific build issues and solutions
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -52,6 +53,8 @@ Integration["integration/slice-ui.test.mjs"]
 WebUI_E2E["webui/test/e2e.test.js"]
 GUI_Tests["tests/GuiApi/*_test.cpp"]
 REST_Tests["tests/RestApi/*_test.cpp"]
+VersionGen["version/Generator_Version.ps1"]
+Docker["docker/Dockerfile"]
 Root --> Presets
 Root --> VCPKG
 Root --> Tests
@@ -65,6 +68,8 @@ CI_Coverage --> Tests
 Integration --> WebUI_E2E
 GUI_Tests --> Tests
 REST_Tests --> Tests
+VersionGen --> VCPKG
+Docker --> Presets
 ```
 
 ## Core Components
@@ -72,9 +77,12 @@ This section summarizes the development toolchain components used by contributor
 
 - CMake and presets:
   - Top-level CMake enforces modern C++ features and sets platform-specific options.
-  - Presets define Windows/Linux/macOS/iOS builds, coverage builds, and Android builds.
+  - Comprehensive presets define Windows (x64-debug, x64-release), Linux (linux-debug, linux-release, linux-coverage), macOS (macos-debug, macos-release), iOS (ios-release), and Android (android-release) builds.
+  - **Updated**: Enhanced preset structure with detailed descriptions and IDE integration support.
 - Dependency management:
   - vcpkg defines required packages and optional copyleft kernels (CGAL, OpenCascade).
+  - **Updated**: Manifest-driven dependency management with expanded thirdLibraries list generation.
+  - **New**: Rest-api feature support with cpp-httplib integration.
 - Static analysis and formatting:
   - clang-format defines Allman-style formatting rules.
   - clang-tidy restricts checks to production code and excludes tests/samples/static_tests.
@@ -99,7 +107,7 @@ participant IntegrationTests as "Node.js Integration Tests"
 participant E2ETests as "End-to-End Tests"
 participant Coverage as "gcov/gcovr"
 participant CI as "GitHub Actions"
-Dev->>CMake : Configure with preset (e.g., linux-coverage)
+Dev->>CMake : Configure with preset (e.g., linux-release)
 CMake->>VCPKG : Resolve dependencies from vcpkg.json
 CMake-->>Dev : Generate build tree
 Dev->>UnitTests : Build and run unit tests via CTest
@@ -123,6 +131,7 @@ CI->>CMake : Run build-linux.yml or test-coverage.yml
 - Dependencies:
   - vcpkg manages most third-party libraries.
   - Copyleft kernels (CGAL, OpenCASCADE) are optional and controlled by HSBA_COPL and vcpkg feature "copyleft".
+  - **New**: Rest-api feature support with cpp-httplib integration for optional RESTful API server.
 - Output layout:
   - Binaries and libraries are placed under a unified output directory structure.
 
@@ -134,12 +143,15 @@ Recommended commands:
   - iOS: ios-release
   - Android: android-release
 
+**Updated** The comprehensive preset structure now includes detailed descriptions and IDE integration support for all major platforms.
+
 #### IDE Setup Recommendations
 
 - Visual Studio:
   - Use CMake projects with presets defined in `CMakePresets.json`.
   - Select the appropriate preset (e.g., windows-x64-debug or windows-x64-release).
   - Ensure vcpkg is integrated so dependencies resolve automatically.
+  - **Updated**: Enhanced vendor configuration for Visual Studio Remote Settings with source exclusion lists.
 
 - CLion:
   - Import the project as a CMake project.
@@ -464,6 +476,7 @@ Lua["Lua"]
 TinyXML2["tinyxml2"]
 YAML["yaml-cpp"]
 MagicEnum["magic_enum"]
+CppHTTPLib["cpp-httplib (rest-api)"]
 CMake --> VCPKG
 CMake --> Boost
 CMake --> Clipper2
@@ -483,6 +496,7 @@ CMake --> Lua
 CMake --> TinyXML2
 CMake --> YAML
 CMake --> MagicEnum
+CMake --> CppHTTPLib
 ```
 
 ## Performance Considerations
@@ -500,6 +514,10 @@ CMake --> MagicEnum
   - Verify VCPKG_ROOT and toolchain file are correctly configured.
 - Copyleft kernel licensing:
   - If CGAL/OpenCASCADE are not installed or not requested via vcpkg features, copyleft features will be disabled.
+- **New**: Rest-api feature not found:
+  - Ensure `VCPKG_MANIFEST_FEATURES=rest-api` is set when building with REST API support.
+- **New**: Platform-specific preset issues:
+  - Verify correct preset selection for your target platform (e.g., use `linux-release` instead of `windows-release`).
 
 ### Test Failures
 - If tests do not run after build, check `HSBA_SLICER_RUN_TESTS_AFTER_BUILD` and `HSBA_RUN_TESTS_AFTER_BUILD`.
@@ -519,8 +537,36 @@ CMake --> MagicEnum
 - Sample model missing: Download Stanford Bunny STL or set `HSBA_SAMPLE_MODEL` environment variable
 - Node.js version compatibility: Use Node.js 20+ for integration tests
 
+### Docker Build Issues
+- When using Docker builds, ensure the `linux-release` preset is available for consistent builds.
+- The Dockerfile uses `cmake --build --preset linux-release` for reproducible builds.
+
+### Platform-Specific Build Issues
+
+#### Windows Build Issues
+- **Visual Studio Integration**: Ensure Visual Studio 2022+ with "Desktop development with C++" workload
+- **Ninja Generator**: Required for optimal build performance
+- **vcpkg Integration**: Run `vcpkg integrate install` for seamless IDE integration
+
+#### Linux Build Issues
+- **Missing Dependencies**: Install required system packages using the apt commands in README.md
+- **Compiler Compatibility**: GCC 11+ or Clang 14+ recommended for full C++20 support
+- **Android NDK**: Set `ANDROID_NDK_HOME` environment variable for Android builds
+
+#### macOS Build Issues
+- **Xcode Command Line Tools**: Install with `xcode-select --install`
+- **Homebrew Dependencies**: Use `brew install cmake ninja` for essential tools
+- **iOS Deployment Target**: Ensure Xcode supports deployment target 26.5+ for iOS builds
+
+#### Android/iOS Build Issues
+- **Android NDK**: Required for Android builds, set `ANDROID_NDK_HOME` environment variable
+- **iOS Toolchain**: Requires Xcode with iOS SDK for iOS builds
+- **Cross-compilation**: These platforms require specific toolchain configuration via CMake presets
+
 ## Conclusion
 HsBaSlicer provides a robust development environment built on CMake, vcpkg, Boost.Test, Node.js testing, clang-tidy, clang-format, and comprehensive CI/CD pipelines. The project implements a multi-layered testing strategy covering unit tests, integration tests, and end-to-end tests across different technologies. Developers should follow the preset-driven workflow, adhere to formatting and static analysis rules, write comprehensive tests for new functionality, and rely on automated CI/CD pipelines to ensure consistency across platforms. Contributions are welcomed through pull requests and issue reporting, with automated testing ensuring code quality and reliability.
+
+**Updated** The recent improvements include enhanced CMake preset structure with comprehensive multi-platform support (x64-debug, x64-release for Windows, macos-release for macOS, android-release for Android, ios-release for iOS), detailed preset descriptions with IDE integration guidance, improved vcpkg manifest-driven dependency management with automatic thirdLibraries list generation, and enhanced rest-api feature detection with cpp-httplib integration.
 
 ## Appendices
 
@@ -529,6 +575,7 @@ HsBaSlicer provides a robust development environment built on CMake, vcpkg, Boos
   - `cmake --preset <preset-name>`
 - Build:
   - `cmake --build --preset <preset-name>`
+  - **Updated**: Available presets include x64-debug, x64-release, linux-debug, linux-release, linux-coverage, macos-debug, macos-release, ios-release, android-release
 - Run tests:
   - `ctest --preset <preset-name>`
 - Run integration tests:
@@ -537,3 +584,41 @@ HsBaSlicer provides a robust development environment built on CMake, vcpkg, Boos
   - `cd webui && node --test`
 - Coverage report:
   - `cmake --build --preset <coverage-preset-report-target>`
+
+### CMake Preset Reference
+
+#### Windows Presets
+- **x64-debug**: Debug build for Windows x64 architecture with Ninja generator
+- **x64-release**: Release build for Windows x64 architecture with optimized optimizations
+
+#### Linux Presets
+- **linux-debug**: Debug build for Linux with verbose compilation commands
+- **linux-release**: Release build for Linux with optimized performance
+- **linux-coverage**: Coverage-instrumented build for testing with gcov/gcovr
+
+#### macOS Presets
+- **macos-debug**: Debug build for macOS with development optimizations
+- **macos-release**: Release build for macOS with production optimizations
+
+#### Mobile Presets
+- **ios-release**: Release build for iOS arm64 architecture using Xcode generator
+- **android-release**: Release build for Android arm64-v8a architecture using NDK
+
+### vcpkg Manifest Features
+- **Default features**: copyleft (enables CGAL, OpenCASCADE)
+- **Optional features**: rest-api (enables cpp-httplib for REST API server)
+- **Manifest-driven dependencies**: Automatic thirdLibraries list generation during build
+
+### IDE Integration Notes
+
+#### Visual Studio Remote Settings
+Enhanced vendor configuration provides:
+- Source directory mapping for remote development
+- Automatic exclusion of build artifacts and cache directories
+- Optimized source synchronization for large codebases
+
+#### Cross-Platform Development
+- **Windows**: Full Visual Studio integration with MSVC compiler
+- **Linux**: GCC/Clang support with Ninja generator for optimal performance
+- **macOS**: Xcode integration for iOS/macOS development
+- **Mobile**: Android NDK and iOS toolchain support via CMake presets
