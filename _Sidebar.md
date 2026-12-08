@@ -5,7 +5,6 @@
 - [Appendix](Appendix)
 - [Architecture Overview](Architecture-Overview)
 - [Core Concepts](Core-Concepts)
-- [Build the container image with enhanced reliability](Deployment-Troubleshooting--FAQ)
 - [Development Testing & Contribution](Development-Testing--Contribution)
 - [Overview & Getting Started](Overview--Getting-Started)
 
@@ -53,6 +52,7 @@
 - [Threading and Concurrency](Core-Modules-Foundation-Layer-base_-Threading-and-Concurrency)
 - [CAD Model Integration](Core-Modules-Mesh-Processing-meshmodel_,-preprocess_-CAD-Model-Integration)
 - [CGAL Model Implementation](Core-Modules-Mesh-Processing-meshmodel_,-preprocess_-CGAL-Model-Implementation)
+- [Colored Mesh System](Core-Modules-Mesh-Processing-meshmodel_,-preprocess_-Colored-Mesh-System)
 - [Mesh Processing (meshmodel/, preprocess/)](Core-Modules-Mesh-Processing-meshmodel_,-preprocess_-Mesh-Processing-meshmodel_,-preprocess_)
 - [Model Abstraction Interface](Core-Modules-Mesh-Processing-meshmodel_,-preprocess_-Model-Abstraction-Interface)
 - [Model Preprocessing Pipeline](Core-Modules-Mesh-Processing-meshmodel_,-preprocess_-Model-Preprocessing-Pipeline)
@@ -63,6 +63,7 @@
 - [Path Optimization](Core-Modules-Path-Generation-paths_,-LibHsBaSlicer_Path_-Path-Optimization)
 - [Robot Path Output](Core-Modules-Path-Generation-paths_,-LibHsBaSlicer_Path_-Robot-Path-Output)
 - [Spiral/Vase Mode Support](Core-Modules-Path-Generation-paths_,-LibHsBaSlicer_Path_-Spiral_Vase-Mode-Support)
+- [Post-Processing Pipelines (MACHINE & COATING)](Core-Modules-Post-Processing-Pipelines-MACHINE--COATING)
 - [REST API Server](Core-Modules-REST-API-Server)
 - [FDM Support Generation](Core-Modules-Support-Structure-System-support_-FDM-Support-Generation)
 - [Lua Support Scripting Interface](Core-Modules-Support-Structure-System-support_-Lua-Support-Scripting-Interface)
@@ -70,6 +71,9 @@
 - [SLA Support Generation](Core-Modules-Support-Structure-System-support_-SLA-Support-Generation)
 - [Support Configuration System](Core-Modules-Support-Structure-System-support_-Support-Configuration-System)
 - [Support Structure System (support/)](Core-Modules-Support-Structure-System-support_-Support-Structure-System-support_)
+
+### [Build the container image with enhanced reliability](Deployment-Troubleshooting--FAQ-Deployment-Troubleshooting--FAQ)
+- [Distribution Packaging System](Deployment-Troubleshooting--FAQ-Distribution-Packaging-System)
 
 ### [Examples & Samples](Examples--Samples-Examples--Samples)
 - [Advanced Examples](Examples--Samples-Advanced-Examples-Advanced-Examples)
@@ -83,12 +87,14 @@
 - [Parallel Processing and Thread Management](Examples--Samples-Advanced-Examples-Performance-Optimization-Techniques-Parallel-Processing-and-Thread-Management)
 - [Performance Optimization Techniques](Examples--Samples-Advanced-Examples-Performance-Optimization-Techniques-Performance-Optimization-Techniques)
 - [Basic Examples](Examples--Samples-Basic-Examples)
+- [Coating Pipeline Sample](Examples--Samples-Coating-Pipeline-Sample)
 - [FDM Fill Scripts](Examples--Samples-Lua-Script-Examples-FDM-Fill-Scripts)
 - [FDM Support Scripts](Examples--Samples-Lua-Script-Examples-FDM-Support-Scripts)
 - [Lua Script Examples](Examples--Samples-Lua-Script-Examples-Lua-Script-Examples)
 - [SLA Floor Scripts](Examples--Samples-Lua-Script-Examples-SLA-Floor-Scripts)
 - [SLA Support Scripts](Examples--Samples-Lua-Script-Examples-SLA-Support-Scripts)
 - [WAAM Path Scripts](Examples--Samples-Lua-Script-Examples-WAAM-Path-Scripts)
+- [Machine Pipeline Sample](Examples--Samples-Machine-Pipeline-Sample)
 - [Android Integration](Examples--Samples-Platform-Integration-Examples-Android-Integration)
 - [Desktop Application Integration](Examples--Samples-Platform-Integration-Examples-Desktop-Application-Integration)
 - [Platform Integration Examples](Examples--Samples-Platform-Integration-Examples-Platform-Integration-Examples)
@@ -122,6 +128,7 @@
 - [Custom Pipeline Development](Lua-Scripting-System-Custom-Pipeline-Development)
 - [Lua API Reference](Lua-Scripting-System-Lua-API-Reference)
 - [Lua Environment Setup](Lua-Scripting-System-Lua-Environment-Setup)
+- [Lua Sandbox Security System](Lua-Scripting-System-Lua-Sandbox-Security-System)
 
 ---
 [中文 Wiki](Home-zh)

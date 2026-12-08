@@ -2,12 +2,11 @@
 
 ## 更新摘要
 **变更内容**   
-- 新增认证门控机制，支持 Bearer Token 和 X-API-Key 两种认证方式
-- 实现多部分文件上传处理系统，包含模型文件安全处理和上传池管理
-- 完善作业管理系统，增加协作式取消支持和完整的作业生命周期控制
-- 集成 HTTPS 支持，通过 OpenSSL 提供 TLS 加密通信
-- 新增几何导出端点，支持螺旋路径和逐层几何数据访问
-- 扩展配置桥接机制，支持新的安全参数和上传池配置项
+- 新增 MACHINE（切削磨减材）与 COATING（上色镀层）两个后处理流水线 kind，并纳入 `KindTable`、C ABI 包装和配置反射。
+- 健康端点暴露 `text_csg` 能力标志，反映当前构建是否支持文本 CSG。
+- `restapi.ini` 成为服务器配置的权威来源，涵盖 `[server]`、`[auth]`、`[upload]`、`[lua]`、`[paramstore]` 五段，并通过命令行和环境变量覆盖。
+- 多部分作业提交支持为 COATING 上传颜色源文件，通过 `BindUploadedColorSource` 注入 `color_source_path`。
+- 认证门控、HTTPS、协作式取消、几何数据导出和上传池管理已整合到统一启动流程中。
 
 ## 目录
 1. [项目概述与快速开始](#项目概述与快速开始)
@@ -25,9 +24,16 @@
 
 ## 项目概述与快速开始
 
-`HsBaSlicerRestServer` 是一个可选编译的 RESTful API 服务进程，基于 `cpp-httplib`，对外暴露健康检查、版本信息、流水线元数据、配置转换、异步切片作业队列以及参数持久化接口。它不直接实现切片算法，而是通过 `DllHsBaSlicer` 的 C ABI 调用具体流水线（FDM、SLA、SLS、SLM、LOM、TDP、WAAM、CUSTOM、FILETRANSFER），并以 JSON 或 XML 双格式返回结果。
+`HsBaSlicerRestServer` 是一个可选编译的 RESTful API 服务进程，基于 `cpp-httplib`，对外暴露健康检查、版本信息、流水线元数据、配置转换、异步切片作业队列以及参数持久化接口。它不直接实现切片算法，而是通过 `DllHsBaSlicer` 的 C ABI 调用具体流水线（FDM、SLA、SLS、SLM、LOM、TDP、WAAM、CUSTOM、FILETRANSFER、MACHINE、COATING），并以 JSON 或 XML 双格式返回结果。
 
-**更新** 新增了认证门控、HTTPS 支持、多部分文件上传和协作式作业取消等安全与管理功能。
+**更新** 服务现已原生支持两个后处理流水线：
+
+| kind 枚举 | wire name | 语义 | 输入 | 输出 |
+|---|---|---|---|---|
+| `HSBA_PIPELINE_MACHINE = 9` | `machine` | 减材切削磨 | 目标 CAD/网格 + 实测点云 | 2.5D 磨削刀路（G-code/NC） |
+| `HSBA_PIPELINE_COATING = 10` | `coating` | 上色/镀层 | 零件模型 + 区域定义 | 喷涂机器人程序 + 每层掩膜图 + 厚度预算 |
+
+**更新** 新增了认证门控、HTTPS 支持、多部分文件上传、协作式作业取消、几何数据导出和 `restapi.ini` 驱动的配置体系。
 
 ### 构建与启用条件
 
@@ -39,9 +45,10 @@
 
 ```mermaid
 flowchart TD
-Start["启动 HsBaSlicerRestServer"] --> ParseArgs["解析命令行参数<br/>--config / --host / --port / --help"]
+Start["启动 HsBaSlicerRestServer"] --> ParseArgs["解析命令行参数<br/>--config / --host / --port / --auth-token / --tls-cert / --tls-key / --require-tls"]
 ParseArgs --> LoadIni["加载 restapi.ini<br/>ServerConfig"]
-LoadIni --> ApplyOverrides["应用命令行覆盖值"]
+LoadIni --> ApplyEnv["应用环境变量回退"]
+ApplyEnv --> ApplyOverrides["应用命令行覆盖值"]
 ApplyOverrides --> InitLib["初始化 DllHsBaSlicer"]
 InitLib --> CreateServer["创建 httplib::Server"]
 CreateServer --> RegisterJobs["创建 JobManager<br/>workers / max_jobs / ttl"]
@@ -51,14 +58,14 @@ Listen --> Running["服务运行中"]
 ```
 
 **图示来源**
-- `restapi/main.cpp:27-82`
-- `restapi/routes.cpp:505-529`
-- `restapi/server_config.cpp:34-79`
+- `restapi/main.cpp:34-127`
+- `restapi/routes.cpp:1338-1458`
+- `restapi/server_config.cpp:58-145`
 
 **章节来源**
 - `restapi/CMakeLists.txt:1-66`
-- `restapi/main.cpp:1-84`
-- `restapi/restapi.ini:1-50`
+- `restapi/main.cpp:1-128`
+- `restapi/restapi.ini:1-145`
 
 ## 架构总览
 
@@ -79,7 +86,7 @@ Http --> Ini["restapi.ini"]
 ```
 
 **图示来源**
-- `restapi/routes.cpp:441-492`
+- `restapi/routes.cpp:1241-1323`
 - `restapi/job_manager.hpp:85-159`
 - `restapi/pipeline_executor.hpp:20-85`
 - `restapi/config_bridge.hpp:26-51`
@@ -87,17 +94,17 @@ Http --> Ini["restapi.ini"]
 - `restapi/auth_gate.hpp:20-73`
 
 **章节来源**
-- `restapi/routes.cpp:1-533`
+- `restapi/routes.cpp:1-1461`
 - `restapi/job_manager.hpp:1-164`
 - `restapi/pipeline_executor.hpp:1-90`
 - `restapi/config_bridge.hpp:1-56`
-- `restapi/server_config.hpp:1-56`
+- `restapi/server_config.hpp:1-100`
 
 ## 核心概念
 
 ### 认证与安全机制
 
-**新增** 服务现在支持两种认证方式：`Authorization: Bearer <token>` 和 `X-API-Key: <token>`。认证在路由前执行，对除 `/` 和 `/api/health` 外的所有端点进行保护。
+**更新** 服务现在支持两种认证方式：`Authorization: Bearer <token>` 和 `X-API-Key: <token>`。认证在路由前执行，对除 `/` 和 `/api/health` 外的所有端点进行保护。
 
 | 认证方式 | 请求头 | 说明 |
 |---|---|---|
@@ -127,7 +134,7 @@ Validate --> |不匹配| Deny["返回 401 未授权"]
 
 ### HTTPS 支持
 
-**新增** 服务支持通过 OpenSSL 启用 HTTPS。需要在配置文件中设置 `tls_cert` 和 `tls_key` 字段，两者必须同时配置。
+**更新** 服务支持通过 OpenSSL 启用 HTTPS。需要在配置文件中设置 `tls_cert` 和 `tls_key` 字段，两者必须同时配置。
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -137,8 +144,8 @@ Validate --> |不匹配| Deny["返回 401 未授权"]
 
 **章节来源**
 - `restapi/server_config.hpp:30-32`
-- `restapi/server_config.cpp:77-78`
-- `restapi/routes.cpp:1130-1157`
+- `restapi/server_config.cpp:77-79`
+- `restapi/routes.cpp:1208-1235`
 
 ### 数据格式协商
 
@@ -204,7 +211,7 @@ stateDiagram-v2
 
 ### 多部分文件上传
 
-**新增** 支持通过 multipart/form-data 提交模型文件。上传文件经过严格的安全清洗，只允许安全的字符集，并存储在独立的上传池中。
+**更新** 支持通过 multipart/form-data 提交模型文件。上传文件经过严格的安全清洗，只允许安全的字符集，并存储在独立的上传池中。
 
 | 配置项 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -215,6 +222,14 @@ stateDiagram-v2
 | `upload.max_file_mb` | 整数 | 256 | 单文件大小限制（MB） |
 | `upload.max_request_mb` | 整数 | 260 | 整个请求大小限制（MB） |
 
+**更新** 多部分提交现在支持三种 part：
+
+| Part 名称 | 必需性 | 用途 |
+|---|---|---|
+| `config` | 必需 | JSON/XML 流水线配置 |
+| `model` | 必需 | 目标模型文件（CAD/网格/点云） |
+| `color` | 可选 | COATING 的颜色源文件（OBJ/PLY/GLB） |
+
 **章节来源**
 - `restapi/server_config.hpp:38-47`
 - `restapi/upload_bridge.hpp:19-68`
@@ -224,9 +239,9 @@ stateDiagram-v2
 
 ### 入口与服务器启动
 
-`main.cpp` 负责解析命令行参数、加载 `restapi.ini`、应用 `--host` 与 `--port` 覆盖，然后调用 `RunServer`。`RunServer` 初始化底层库、创建 `JobManager`、注册路由、安装信号处理器并启动监听。
+`main.cpp` 负责解析命令行参数、加载 `restapi.ini`、应用 `--host`、`--port`、`--auth-token`、`--tls-cert`、`--tls-key` 和 `--require-tls` 覆盖，然后调用 `RunServer`。`RunServer` 初始化底层库、创建 `JobManager`、注册路由、安装信号处理器并启动监听。
 
-**更新** 新增了 HTTPS 服务器创建逻辑和认证门控注册。
+**更新** 新增了 HTTPS 服务器创建逻辑、认证门控注册和 text CSG 能力检测。
 
 ```mermaid
 sequenceDiagram
@@ -235,10 +250,10 @@ participant Main as "main.cpp"
 participant Cfg as "server_config.cpp"
 participant Routes as "routes.cpp"
 participant Server as "httplib : : Server"
-CLI->>Main : 传入 --config / --host / --port
+CLI->>Main : 传入 --config / --host / --port / --auth-token / --tls-cert / --tls-key / --require-tls
 Main->>Cfg : LoadServerConfig(path)
 Cfg-->>Main : ServerConfig
-Main->>Main : 应用 host/port 覆盖
+Main->>Main : 应用 host/port/token/tls 覆盖
 Main->>Routes : RunServer(cfg)
 Routes->>Server : listen(host, port)
 Server-->>Routes : 监听结果
@@ -246,14 +261,14 @@ Routes-->>CLI : 退出码
 ```
 
 **图示来源**
-- `restapi/main.cpp:27-82`
-- `restapi/routes.cpp:505-529`
-- `restapi/server_config.cpp:34-79`
+- `restapi/main.cpp:34-127`
+- `restapi/routes.cpp:1338-1458`
+- `restapi/server_config.cpp:58-145`
 
 **章节来源**
-- `restapi/main.cpp:1-84`
-- `restapi/routes.cpp:505-529`
-- `restapi/server_config.cpp:1-82`
+- `restapi/main.cpp:1-128`
+- `restapi/routes.cpp:1338-1458`
+- `restapi/server_config.cpp:1-182`
 
 ### 路由与请求处理
 
@@ -264,9 +279,9 @@ Routes-->>CLI : 退出码
 - 配置双向转换：JSON/XML ↔ proto。
 - 异步作业提交、状态轮询、结果下载、列表与删除。
 - 参数保存与加载。
-- **新增** 认证门控注册。
-- **新增** 多部分文件上传处理。
-- **新增** 几何数据导出端点。
+- **更新** 认证门控注册。
+- **更新** 多部分文件上传处理。
+- **更新** 几何数据导出端点。
 
 ```mermaid
 flowchart TD
@@ -289,14 +304,14 @@ Route --> ParamLoad["GET /api/params/{kind}/{key}"]
 ```
 
 **图示来源**
-- `restapi/routes.cpp:441-492`
+- `restapi/routes.cpp:1241-1323`
 
 **章节来源**
-- `restapi/routes.cpp:1-533`
+- `restapi/routes.cpp:1-1461`
 
 ### 认证门控
 
-**新增** 认证门控在路由前执行，对所有端点进行统一的安全验证。支持 Bearer Token 和 X-API-Key 两种认证方式，对本地回环地址自动跳过认证。
+**更新** 认证门控在路由前执行，对所有端点进行统一的安全验证。支持 Bearer Token 和 X-API-Key 两种认证方式，对本地回环地址自动跳过认证。
 
 ```mermaid
 classDiagram
@@ -334,7 +349,7 @@ AuthGate --> AuthOutcome : "返回认证结果"
 - 就绪队列 `ready_`。
 - 互斥锁与条件变量。
 - 作业 TTL 回收。
-- **新增** 协作式取消支持。
+- **更新** 协作式取消支持。
 
 它支持注入自定义 runner，便于测试替换真实流水线。
 
@@ -395,6 +410,22 @@ JobManager --> JobEntry : "管理"
 
 `pipeline_executor` 是 kind 分发层，为每个流水线 kind 生成统一的 create/destroy/run/from_proto/to_proto/free_strings 操作表，并调用 `DllHsBaSlicer` 对应头文件中的函数。它将不同流水线的结果统一成 `SliceOutcome`，屏蔽 gcode 内容、导出路径、输出路径、文件传输计数等差异。
 
+**更新** 现已包含 MACHINE 和 COATING 两个后处理流水线：
+
+| Kind | Wire Name | 配置结构 | 结果结构 | 输出路径表达式 |
+|---|---|---|---|---|
+| FDM | `fdm` | `HsBaFdmPipelineConfig_t` | `HsBaFdmPipelineResult_t` | G-code 内联内容 |
+| SLA | `sla` | `HsBaSlaPipelineConfig_t` | `HsBaSlaPipelineResult_t` | `r.export_path` |
+| SLS | `sls` | `HsBaSlsPipelineConfig_t` | `HsBaSlsPipelineResult_t` | `r.export_path` |
+| SLM | `slm` | `HsBaSlmPipelineConfig_t` | `HsBaSlmPipelineResult_t` | `r.export_path` |
+| LOM | `lom` | `HsBaLomPipelineConfig_t` | `HsBaLomPipelineResult_t` | `r.export_path` |
+| TDP | `tdp` | `HsBaTdpPipelineConfig_t` | `HsBaTdpPipelineResult_t` | `r.export_path` |
+| WAAM | `waam` | `HsBaWaamPipelineConfig_t` | `HsBaWaamPipelineResult_t` | `r.output_path` |
+| CUSTOM | `custom` | `HsBaCustomPipelineConfig_t` | `HsBaCustomPipelineResult_t` | `r.output_path` |
+| FILETRANSFER | `filetransfer` | `HsBaFileTransferPipelineConfig_t` | `HsBaFileTransferPipelineResult_t` | 无输出路径 |
+| MACHINE | `machine` | `HsBaMachinePipelineConfig_t` | `HsBaMachinePipelineResult_t` | `r.output_path` |
+| COATING | `coating` | `HsBaCoatingPipelineConfig_t` | `HsBaCoatingPipelineResult_t` | `r.output_path` |
+
 ```mermaid
 classDiagram
 class PipelineExecutor {
@@ -436,19 +467,26 @@ PipelineExecutor --> SliceOutcome : "统一结果"
 
 **图示来源**
 - `restapi/pipeline_executor.hpp:20-85`
-- `restapi/pipeline_executor.cpp:50-93`
-- `restapi/pipeline_executor.cpp:125-171`
-- `restapi/pipeline_executor.cpp:224-287`
+- `restapi/pipeline_executor.cpp:156-163`
+- `restapi/pipeline_executor.cpp:210-219`
 
 **章节来源**
 - `restapi/pipeline_executor.hpp:1-90`
-- `restapi/pipeline_executor.cpp:1-290`
+- `restapi/pipeline_executor.cpp:1-354`
 
 ### 服务器配置
 
 `ServerConfig` 同时承载服务器运行时参数和 ParamStore 后端连接参数。缺失的 `restapi.ini` 不会报错，只使用内置默认值；存在但格式错误的 ini 会抛出解析异常。端口、默认格式、并发数、最大作业数和 TTL 都会进行防御性归一化。
 
-**更新** 新增了认证、TLS 和上传池相关配置项。
+**更新** 配置体系现已完整支持以下 INI 段：
+
+| INI 段 | 主要配置项 | 说明 |
+|---|---|---|
+| `[server]` | `host`、`port`、`default_format`、`max_concurrent_jobs`、`max_jobs`、`result_ttl_seconds`、`tls_cert`、`tls_key`、`require_tls` | 服务器运行时参数 |
+| `[auth]` | `enabled`、`token` | 共享令牌认证 |
+| `[upload]` | `dir`、`max_files`、`ttl_seconds`、`evict_mode`、`max_file_mb`、`max_request_mb`、`max_total_mb`、`sweep_interval_seconds` | 模型文件上传池 |
+| `[lua]` | `policy`、`preset_dirs` | Lua 脚本安全策略 |
+| `[paramstore]` | `backend`、`sqlite_path`、`host`、`user`、`password`、`database`、`port`、`crypto_password` | 参数持久化后端 |
 
 ```mermaid
 flowchart TD
@@ -464,13 +502,13 @@ Normalize --> ReturnCfg["返回 ServerConfig"]
 ```
 
 **图示来源**
-- `restapi/server_config.cpp:34-79`
-- `restapi/server_config.hpp:21-51`
+- `restapi/server_config.cpp:58-145`
+- `restapi/server_config.hpp:21-68`
 
 **章节来源**
-- `restapi/server_config.hpp:1-56`
-- `restapi/server_config.cpp:1-82`
-- `restapi/restapi.ini:1-50`
+- `restapi/server_config.hpp:1-100`
+- `restapi/server_config.cpp:1-182`
+- `restapi/restapi.ini:1-145`
 
 ## 高级主题
 
@@ -514,12 +552,12 @@ end
 ```
 
 **图示来源**
-- `restapi/routes.cpp:213-300`
+- `restapi/routes.cpp:564-611`
 - `restapi/job_manager.cpp:83-104`
 - `restapi/job_manager.cpp:292-332`
 
 **章节来源**
-- `restapi/routes.cpp:213-300`
+- `restapi/routes.cpp:564-611`
 - `restapi/job_manager.cpp:83-104`
 
 ### 配置双向转换
@@ -540,16 +578,16 @@ FromProto --> Text["JSON 或 XML"]
 ```
 
 **图示来源**
-- `restapi/routes.cpp:302-332`
+- `restapi/routes.cpp:981-1011`
 - `restapi/pipeline_executor.cpp:238-287`
 
 **章节来源**
-- `restapi/routes.cpp:302-332`
+- `restapi/routes.cpp:981-1011`
 - `restapi/pipeline_executor.cpp:238-287`
 
 ### 协作式作业取消
 
-**新增** 作业取消采用协作式机制，通过原子标志位通知流水线在安全检查点停止执行。取消请求可以针对排队、运行中和已终止的作业进行不同的处理。
+**更新** 作业取消采用协作式机制，通过原子标志位通知流水线在安全检查点停止执行。取消请求可以针对排队、运行中和已终止的作业进行不同的处理。
 
 | 作业状态 | 取消行为 | 返回状态 |
 |---|---|---|
@@ -560,11 +598,11 @@ FromProto --> Text["JSON 或 XML"]
 
 **章节来源**
 - `restapi/job_manager.cpp:327-359`
-- `restapi/routes.cpp:879-901`
+- `restapi/routes.cpp:957-979`
 
 ### 多部分文件上传处理
 
-**新增** 多部分文件上传处理流程，包括文件安全清洗、路径渲染和配置注入。
+**更新** 多部分文件上传处理流程，包括文件安全清洗、路径渲染和配置注入。
 
 ```mermaid
 flowchart TD
@@ -577,15 +615,18 @@ CheckModel --> |是| Sanitize["SanitizeUploadName"]
 Sanitize --> RenderPath["RenderUploadPath"]
 RenderPath --> SaveFile["保存文件到上传池"]
 SaveFile --> BindConfig["BindUploadedModel"]
-BindConfig --> SubmitJob["提交作业"]
+BindConfig --> CheckColor{"COATING 且有 color part"}
+CheckColor --> |是| BindColor["BindUploadedColorSource"]
+CheckColor --> |否| SubmitJob["提交作业"]
+BindColor --> SubmitJob
 ```
 
 **图示来源**
-- `restapi/routes.cpp:372-461`
+- `restapi/routes.cpp:406-562`
 - `restapi/upload_bridge.cpp:34-60`
 
 **章节来源**
-- `restapi/routes.cpp:372-461`
+- `restapi/routes.cpp:406-562`
 - `restapi/upload_bridge.cpp:1-102`
 
 ## API 参考文档
@@ -622,14 +663,18 @@ BindConfig --> SubmitJob["提交作业"]
 **更新** 新增了作业取消、几何数据访问和上传文件管理等端点。
 
 **章节来源**
-- `restapi/routes.cpp:441-492`
+- `restapi/routes.cpp:1241-1323`
 
 ### 请求与响应模型
 
 #### 健康检查
 
+**更新** 健康检查现在返回更丰富的能力信息：
+
 - 响应根对象：`Health`。
-- 字段：`status`、`uptime_seconds`。
+- 字段：`status`、`uptime_seconds`、`text_csg`、`lua_policy`、`lua_preset_dirs`。
+
+其中 `text_csg` 表示当前构建是否支持文本 CSG 脚本评估。当 `HSBA_ENABLE_TEXT_CSG=AUTO` 且启用了 REST API 构建时，该值为 `false`，因为 DRAW bridge 在编译期被禁用。
 
 #### 版本信息
 
@@ -663,28 +708,28 @@ BindConfig --> SubmitJob["提交作业"]
 
 #### 几何概览
 
-**新增** 几何数据概览视图。
+**更新** 几何数据概览视图。
 
 - 响应根对象：`Geometry`。
 - 字段：`id`、`geometry_id`、`layer_count`、`bounds[4]`、`z_heights[]`、`layer_bounds[]`、`has_path`。
 
 #### 几何路径
 
-**新增** 连续工具路径视图。
+**更新** 连续工具路径视图。
 
 - 响应根对象：`GeometryPath`。
 - 字段：`id`、`geometry_id`、`point_count`、`xyz[]`、`bounds[4]`、`z_range[2]`。
 
 #### 上传信息
 
-**新增** 上传文件信息视图。
+**更新** 上传文件信息视图。
 
 - 响应根对象：`Upload`。
 - 字段：`id`、`job_id`、`file_name`、`original_name`、`path`、`state`、`size_bytes`、`created_at`、`expires_at`、`remaining_seconds`。
 
 **章节来源**
-- `restapi/routes.cpp:37-77`
-- `restapi/routes.cpp:93-108`
+- `restapi/routes.cpp:50-70`
+- `restapi/routes.cpp:91-103`
 - `restapi/job_manager.hpp:47-61`
 
 ### 内容协商规则
@@ -718,7 +763,7 @@ BindConfig --> SubmitJob["提交作业"]
 - `HsBaSlicerBase`。
 - `HsBaPipelineTypes`。
 - 可选 `HsBaSlicerLog`（非游戏控制台模式）。
-- **新增** OpenSSL（用于 HTTPS 支持）。
+- **更新** OpenSSL（用于 HTTPS 支持）。
 
 Windows 下还会调用 UTF-8 代码页适配宏。
 
@@ -742,19 +787,26 @@ RestServer --> OpenSSL["OpenSSL (可选)"]
 
 ### 配置文件驱动
 
-`restapi.ini` 分为多段：
+**更新** `restapi.ini` 现在是服务器配置的权威来源，分为五个主要段：
 
 - `[server]`：监听地址、端口、默认格式、并发作业数、最大作业数、结果保留时间、TLS 证书和密钥。
 - `[auth]`：认证开关和令牌。
 - `[upload]`：上传池配置。
+- `[lua]`：Lua 脚本安全策略。
 - `[paramstore]`：后端类型、SQLite 路径、MySQL/PostgreSQL 连接参数、加密密码。
 
-**更新** 新增了认证和上传池配置段。
+**更新** 命令行参数和环境变量可以覆盖 ini 配置：
+
+| 覆盖来源 | 优先级 | 示例 |
+|---|---|---|
+| `restapi.ini` | 基础配置 | `server.host = 0.0.0.0` |
+| 环境变量 | 中间优先级 | `HSBA_REST_AUTH_TOKEN`、`HSBA_LUA_POLICY` |
+| 命令行参数 | 最高优先级 | `--host`、`--port`、`--auth-token`、`--tls-cert`、`--tls-key` |
 
 **章节来源**
-- `restapi/restapi.ini:1-50`
-- `restapi/server_config.hpp:21-51`
-- `restapi/server_config.cpp:20-79`
+- `restapi/restapi.ini:1-145`
+- `restapi/server_config.hpp:21-68`
+- `restapi/server_config.cpp:58-182`
 
 ## 开发测试与贡献
 
@@ -777,8 +829,8 @@ RestServer --> OpenSSL["OpenSSL (可选)"]
 - 输出文件不可读：返回 404。
 - ParamStore 未配置：返回 503。
 - 版本接口内部失败：返回 500。
-- **新增** 认证失败：返回 401。
-- **新增** 上传功能未启用：返回 503。
+- **更新** 认证失败：返回 401。
+- **更新** 上传功能未启用：返回 503。
 
 **章节来源**
 - `restapi/routes.cpp:198-211`
@@ -793,15 +845,17 @@ RestServer --> OpenSSL["OpenSSL (可选)"]
 
 要扩展新的流水线 kind，需要在 `pipeline_executor.cpp` 中：
 
-1. 在 `HSBA_DEFINE_KIND` 宏中添加新 kind 条目。
-2. 在 `KindTable` 数组中插入对应条目。
-3. 确保 `pipelinetypes/pipeline_types.h` 中枚举顺序与静态断言一致。
-4. 提供对应的 `*_pipeline.h` 头文件及 C ABI 函数。
-5. 在 `config_bridge` 反射表中注册配置结构体字段。
+1. 在 `pipelinetypes/pipeline_types.h` 中尾部追加枚举值。
+2. 在 `HSBA_DEFINE_KIND` 宏中添加新 kind 条目。
+3. 在 `KindTable` 数组中插入对应条目。
+4. 确保静态断言顺序与枚举一致。
+5. 提供对应的 `*_pipeline.h` 头文件及 C ABI 函数。
+6. 在 `config_bridge` 反射表中注册配置结构体字段。
 
 ```mermaid
 flowchart TD
-NewKind["新增流水线 kind"] --> Macro["添加 HSBA_DEFINE_KIND 条目"]
+NewKind["新增流水线 kind"] --> Enum["尾部追加枚举值"]
+Enum --> Macro["添加 HSBA_DEFINE_KIND 条目"]
 Macro --> Table["更新 KindTable 数组"]
 Table --> Assert["校验枚举顺序 static_assert"]
 Assert --> Abi["提供 DllHsBaSlicer C ABI"]
@@ -810,11 +864,11 @@ Reflect --> Test["补充测试用例"]
 ```
 
 **图示来源**
-- `restapi/pipeline_executor.cpp:50-93`
-- `restapi/pipeline_executor.cpp:152-171`
+- `restapi/pipeline_executor.cpp:156-163`
+- `restapi/pipeline_executor.cpp:189-219`
 
 **章节来源**
-- `restapi/pipeline_executor.cpp:50-171`
+- `restapi/pipeline_executor.cpp:156-219`
 
 ### 自定义作业执行器
 
@@ -829,19 +883,20 @@ Reflect --> Test["补充测试用例"]
 ### 典型使用流程
 
 1. 准备 `restapi.ini`，确认监听地址、端口、默认格式和安全配置。
-2. 启动 `HsBaSlicerRestServer`，必要时使用 `--config`、`--host`、`--port`。
-3. 调用 `/api/health` 验证服务可用。
-4. 调用 `/api/pipelines` 查看支持的流水线种类。
+2. 启动 `HsBaSlicerRestServer`，必要时使用 `--config`、`--host`、`--port`、`--auth-token`、`--tls-cert`、`--tls-key`、`--require-tls`。
+3. 调用 `/api/health` 验证服务可用，检查 `text_csg` 能力标志。
+4. 调用 `/api/pipelines` 查看支持的流水线种类，包括 `machine` 和 `coating`。
 5. 调用 `/api/pipelines/{kind}/default-config` 获取默认配置。
 6. 调用 `/api/config/convert` 将 proto 转为 JSON/XML，或将 JSON/XML 转为 proto。
 7. 调用 `/api/jobs` 提交作业，轮询 `/api/jobs/{id}`，最终从 `/api/jobs/{id}/result` 下载结果。
 8. 如需参数持久化，配置 `[paramstore]` 后使用 `/api/params`。
-9. **新增** 如需几何预览，提交作业时添加 `?geometry=1` 参数。
-10. **新增** 如需文件上传，配置 `[upload]` 段并使用 multipart/form-data 提交。
+9. **更新** 如需几何预览，提交作业时添加 `?geometry=1` 参数。
+10. **更新** 如需文件上传，配置 `[upload]` 段并使用 multipart/form-data 提交。
+11. **更新** 对于 COATING 流水线，可同时上传 `color` part 作为颜色源文件。
 
 **章节来源**
-- `restapi/restapi.ini:1-50`
-- `restapi/routes.cpp:441-492`
+- `restapi/restapi.ini:1-145`
+- `restapi/routes.cpp:1241-1323`
 
 ## 部署故障排除与FAQ
 
@@ -856,13 +911,15 @@ Reflect --> Test["补充测试用例"]
 | 删除作业返回 409 | 作业正在运行 | 等待作业结束后再删除 |
 | 参数接口返回 503 | 未配置 ParamStore 后端 | 填写 `[paramstore]` 段或移除相关调用 |
 | 响应格式不符合预期 | Accept 或 `?format=` 设置不一致 | 显式使用 `?format=json` 或 `?format=xml` |
-| **新增** 请求返回 401 未授权 | 缺少认证令牌或令牌不正确 | 添加 `Authorization: Bearer <token>` 或 `X-API-Key: <token>` |
-| **新增** HTTPS 启动失败 | TLS 证书或密钥文件缺失 | 检查 `tls_cert` 和 `tls_key` 配置 |
-| **新增** 上传功能返回 503 | 未配置上传目录 | 设置 `[upload] dir` 配置项 |
-| **新增** 几何数据返回 404 | 作业未启用几何捕获或快照已过期 | 提交时添加 `?geometry=1` 参数 |
+| **更新** 请求返回 401 未授权 | 缺少认证令牌或令牌不正确 | 添加 `Authorization: Bearer <token>` 或 `X-API-Key: <token>` |
+| **更新** HTTPS 启动失败 | TLS 证书或密钥文件缺失 | 检查 `tls_cert` 和 `tls_key` 配置 |
+| **更新** 上传功能返回 503 | 未配置上传目录 | 设置 `[upload] dir` 配置项 |
+| **更新** 几何数据返回 404 | 作业未启用几何捕获或快照已过期 | 提交时添加 `?geometry=1` 参数 |
+| **更新** `text_csg` 始终为 false | 构建时禁用了文本 CSG | 检查 `HSBA_ENABLE_TEXT_CSG` 编译选项 |
+| **更新** COATING 作业缺少颜色 | 未上传 `color` part 或文件格式不受支持 | 确认上传 OBJ/PLY/GLB 颜色源文件 |
 
 **章节来源**
-- `restapi/server_config.cpp:34-79`
+- `restapi/server_config.cpp:58-145`
 - `restapi/routes.cpp:213-300`
 - `restapi/routes.cpp:346-439`
 - `restapi/content_negotiate.cpp:34-56`
@@ -876,25 +933,26 @@ Reflect --> Test["补充测试用例"]
 - 结果保留：由 `server.result_ttl_seconds` 控制已完成作业结果的内存保留时间。
 - 请求体上限：路由层设置较大负载上限以容纳嵌入式模型配置。
 - 序列化开销：JSON/XML 通过 DOM 构建，避免手工拼接字符串，提高编码正确性。
-- **新增** 上传池容量：由 `upload.max_files` 和 `upload.max_total_mb` 控制。
-- **新增** 认证开销：使用恒定时间比较防止时序攻击。
+- **更新** 上传池容量：由 `upload.max_files` 和 `upload.max_total_mb` 控制。
+- **更新** 认证开销：使用恒定时间比较防止时序攻击。
 
 **章节来源**
-- `restapi/routes.cpp:441-443`
+- `restapi/routes.cpp:1241-1249`
 - `restapi/config_bridge.cpp:5-13`
 - `restapi/job_manager.cpp:334-349`
 
 ### 安全与边界
 
-- **新增** 认证机制：支持 Bearer Token 和 X-API-Key 认证，本地回环地址自动跳过认证。
-- **新增** HTTPS 支持：通过 OpenSSL 提供 TLS 加密通信。
-- **新增** 文件上传安全：文件名经过严格清洗，只允许安全字符集。
-- **新增** 上传池隔离：上传文件与作业结果分离管理，具有独立的保留策略。
+- **更新** 认证机制：支持 Bearer Token 和 X-API-Key 认证，本地回环地址自动跳过认证。
+- **更新** HTTPS 支持：通过 OpenSSL 提供 TLS 加密通信。
+- **更新** 文件上传安全：文件名经过严格清洗，只允许安全字符集。
+- **更新** 上传池隔离：上传文件与作业结果分离管理，具有独立的保留策略。
+- **更新** Lua 安全：支持 open/standard/strict 三种策略，默认 standard。
 - 作业删除不允许中断运行中的任务。
 - 结果下载可能返回二进制文件或纯文本，客户端应根据 Content-Type 处理。
 
 **章节来源**
-- `restapi/restapi.ini:44-50`
+- `restapi/restapi.ini:126-145`
 - `restapi/routes.cpp:346-361`
 - `restapi/routes.cpp:280-299`
 - `restapi/auth_gate.cpp:24-37`

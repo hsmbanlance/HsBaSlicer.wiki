@@ -2,10 +2,11 @@
 
 ## 更新摘要
 **所做更改**
-- 新增内存安全与异常处理机制章节，详细说明 longjmp 相关的安全改进
-- 更新错误处理部分，反映 std::array 缓冲区替代 std::string 的新实现
-- 增强性能优化建议，包含新的内存管理最佳实践
-- 添加 guarded() 包装器和 raise_lua_error 函数的详细说明
+- 新增 Lua 安全沙箱章节，详细说明信任分类机制和策略标志位
+- 添加 C ABI HsBaSetLuaPolicy() 的进程级配置说明
+- 更新执行环境部分，反映受限环境的限制和安全特性
+- 增强错误处理部分，包含策略违规的错误处理
+- 添加安全最佳实践和部署建议
 
 ## 目录
 1. [引言](#引言)
@@ -13,12 +14,13 @@
 3. [核心组件](#核心组件)
 4. [架构总览](#架构总览)
 5. [详细组件分析](#详细组件分析)
-6. [内存安全与异常处理](#内存安全与异常处理)
-7. [依赖关系分析](#依赖关系分析)
-8. [性能与数据交换](#性能与数据交换)
-9. [调试与故障排除](#调试与故障排除)
-10. [结论](#结论)
-11. [附录：Lua API 参考](#附录lua-api-参考)
+6. [Lua 安全沙箱](#lua-安全沙箱)
+7. [内存安全与异常处理](#内存安全与异常处理)
+8. [依赖关系分析](#依赖关系分析)
+9. [性能与数据交换](#性能与数据交换)
+10. [调试与故障排除](#调试与故障排除)
+11. [结论](#结论)
+12. [附录：Lua API 参考](#附录lua-api-参考)
 
 ## 引言
 本文件面向 HsBaSlicer 的 Lua 脚本系统，系统性说明以下主题：
@@ -27,7 +29,8 @@
 - 几何操作、模型处理、路径生成等可用函数与模块
 - 自定义填充算法、支撑生成器与导出脚本的编写方式
 - 脚本执行环境、错误处理机制与调试技巧
-- **新增**：内存安全改进、longjmp 处理和异常安全保证
+- **新增**：Lua 安全沙箱机制，包括信任分类和策略标志位
+- **新增**：C ABI HsBaSetLuaPolicy() 进程级安全配置
 - 脚本与 C++ 核心的数据交换格式与性能考虑
 
 ## 项目结构
@@ -39,6 +42,7 @@ Lua 脚本能力由多个层次协作实现：
 - PolygonFill 提供基于 Lua 的自定义填充入口
 - 通用类型系统通过 AnyObject 反射将常见数学与几何类型暴露给 Lua
 - **新增**：utils 层提供内存安全的错误处理工具和对象生命周期管理
+- **新增**：LuaSandbox 提供进程级安全策略管理和信任分类
 
 ```mermaid
 graph TB
@@ -47,12 +51,14 @@ App["应用或引擎"]
 end
 subgraph "DLL 接口层"
 CABI["C ABI<br/>HsBaAdd2DFunction / HsBaAdd3DFunction / HsBaAddFileFunction / HsBaAddEventCallback"]
+Policy["Lua 策略 C ABI<br/>HsBaSetLuaPolicy / HsBaAddLuaPresetDir"]
 end
 subgraph "库核心"
 Pool["Lua 注册函数池<br/>Add2DFunctions / Add3DFunctions / AddFileFunctions"]
 Pipeline["流水线执行<br/>RunLuaPipeline"]
 Types["通用类型注册<br/>RegisterCommonAnyObjectTypes"]
 Utils["内存安全工具<br/>guarded() / raise_lua_error()"]
+Sandbox["Lua 安全沙箱<br/>OpenStdLibs / ClassifyLuaTrust"]
 end
 subgraph "2D 几何"
 PolyOps["多边形操作<br/>booleanOperation / union / intersection / offsetOperation / area / make*"]
@@ -63,9 +69,12 @@ LuaSupport["LuaSupport<br/>自定义支撑生成器"]
 LuaFill["LuaCustomFillString<br/>自定义填充"]
 end
 App --> CABI
+App --> Policy
 CABI --> Pool
+Policy --> Sandbox
 Pipeline --> Types
 Pipeline --> Utils
+Pipeline --> Sandbox
 Pipeline --> PolyOps
 Pipeline --> LuaSupport
 Pipeline --> LuaFill
@@ -77,6 +86,8 @@ PolyOps --> Adapter
 **图示来源**
 - `lua_register.h:21-31`
 - `lua_register.cpp:11-40`
+- `lua_policy.h:39-87`
+- `lua_policy.cpp:21-50`
 - `LuaAddFunction.hpp:24-74`
 - `lua_pipeline.cpp:960-994`
 - `LuaCommonTypes.cpp:469-531`
@@ -84,23 +95,31 @@ PolyOps --> Adapter
 - `LuaSupport.cpp:113-178`
 - `PolygonFill.hpp:122-136`
 - `LuaNewObject.hpp:43-93`
+- `LuaSandbox.hpp:537-586`
 
 **章节来源**
 - `lua_register.h:1-38`
 - `lua_register.cpp:1-43`
+- `lua_policy.h:1-94`
+- `lua_policy.cpp:1-52`
 - `LuaAddFunction.hpp:1-78`
 - `LuaCommonTypes.hpp:20-45`
 - `LuaAdapter.hpp:16-81`
 - `LuaSupport.hpp:21-67`
 - `PolygonFill.hpp:122-136`
 - `LuaNewObject.hpp:1-222`
+- `LuaSandbox.hpp:1-726`
 
 ## 核心组件
-本节聚焦 Lua 脚本系统的六个关键组件及其职责。
+本节聚焦 Lua 脚本系统的七个关键组件及其职责。
 
 - C ABI 扩展注册入口
   - 提供 HsBaAdd2DFunction、HsBaAdd3DFunction、HsBaAddFileFunction、HsBaAddEventCallback
   - 用于在进程启动或引擎初始化时注册自定义 Lua 函数和事件回调
+
+- C ABI 安全策略接口
+  - 提供 HsBaSetLuaPolicy、HsBaAddLuaPresetDir、HsBaAddLuaDeniedDir、HsBaGetLuaPolicyFlags、HsBaGetLuaPolicyName、HsBaGetLuaPresetDirCount
+  - 用于进程级配置 Lua 安全策略和预设脚本目录
 
 - 内部注册函数池
   - Add2DFunctions、Add3DFunctions、AddFileFunctions、GetEventCallbacks
@@ -118,6 +137,12 @@ PolyOps --> Adapter
   - LuaSupport：以 Lua 脚本替换内置支撑算法，支持 inline 或文件脚本，支持外部注册函数注入
   - LuaCustomFillString：以 Lua 脚本替换内置填充算法，返回填充多边形
 
+- **新增**：Lua 安全沙箱
+  - OpenStdLibs：根据信任级别打开标准库
+  - ClassifyLuaTrust：对脚本来源进行信任分类
+  - EffectiveLuaFlags：计算有效策略标志位
+  - IsLuaPathAllowed：检查文件访问权限
+
 - **新增**：内存安全工具
   - guarded()：注册安全的包装器，避免 longjmp 导致的内存泄漏和双重释放
   - raise_lua_error()：使用 std::array 缓冲区的异常安全错误抛出
@@ -125,6 +150,8 @@ PolyOps --> Adapter
 
 **章节来源**
 - `lua_register.h:21-31`
+- `lua_policy.h:39-87`
+- `lua_policy.cpp:21-50`
 - `LuaAddFunction.hpp:24-74`
 - `LuaCommonTypes.hpp:148-183`
 - `LuaCommonTypes.cpp:469-531`
@@ -133,27 +160,37 @@ PolyOps --> Adapter
 - `LuaSupport.hpp:21-67`
 - `PolygonFill.hpp:122-136`
 - `LuaNewObject.hpp:43-137`
+- `LuaSandbox.hpp:537-586`
 
 ## 架构总览
-下图展示从外部集成到 Lua 脚本执行的完整流程。
+下图展示从外部集成到 Lua 脚本执行的完整流程，包括安全策略的应用。
 
 ```mermaid
 sequenceDiagram
 participant App as "应用或引擎"
 participant DLL as "DllHsBaSlicer"
 participant Core as "LibHsBaSlicer"
+participant Sandbox as "LuaSandbox"
 participant L as "Lua 状态"
 participant Script as "用户脚本"
+App->>DLL : 调用 HsBaSetLuaPolicy(policy, preset_dirs)
+DLL->>Core : SetLuaPipelinePolicy(policy, preset_dirs)
+Note over Core : 设置进程级安全策略
 App->>DLL : 调用 HsBaAdd3DFunction / HsBaAdd2DFunction / HsBaAddFileFunction
 DLL->>Core : Add3DFunctions / Add2DFunctions / AddFileFunctions
 Note over Core : 注册函数指针保存到对应阶段池
 App->>Core : RunLuaPipeline(ctx)
+Core->>Sandbox : ClassifyLuaTrust(script_path, inline_source)
+Sandbox-->>Core : 返回信任级别 (Trusted/Untrusted)
 Core->>L : MakeUniqueLuaState()
 Core->>L : SetupLuaPipelineEnvironment(...)
+Core->>Sandbox : OpenStdLibs(L, trust)
+Sandbox->>L : 根据策略打开标准库
 Core->>L : InstallCommonAnyObjectTypes()
 Core->>L : 执行预置脚本 ctx.script
 Core->>L : 加载并执行脚本文件 ctx.script_file
 L->>Script : 调用 generate_fill / generate_support / 导出函数
+Note over Script : 受限环境下 os/io/debug/package 不可用
 Script-->>L : 返回多边形/路径/文件结果
 L-->>Core : 结果对象
 Core-->>App : 流水线输出
@@ -161,9 +198,12 @@ Core-->>App : 流水线输出
 
 **图示来源**
 - `lua_register.cpp:11-40`
+- `lua_policy.cpp:21-50`
 - `LuaAddFunction.hpp:24-74`
 - `lua_pipeline.cpp:960-994`
 - `LuaCommonTypes.cpp:514-531`
+- `LuaSandbox.hpp:495-518`
+- `LuaSandbox.hpp:537-586`
 
 ## 详细组件分析
 
@@ -177,7 +217,8 @@ Core-->>App : 流水线输出
 
 ```mermaid
 flowchart TD
-Start(["进程启动"]) --> Reg["注册扩展函数<br/>HsBaAdd2DFunction / HsBaAdd3DFunction / HsBaAddFileFunction / HsBaAddEventCallback"]
+Start(["进程启动"]) --> Policy["设置安全策略<br/>HsBaSetLuaPolicy(policy, preset_dirs)"]
+Policy --> Reg["注册扩展函数<br/>HsBaAdd2DFunction / HsBaAdd3DFunction / HsBaAddFileFunction / HsBaAddEventCallback"]
 Reg --> Store["存储到阶段池<br/>Add2DFunctions / Add3DFunctions / AddFileFunctions"]
 Store --> Wait["等待流水线运行"]
 Wait --> End(["流水线阶段创建 Lua 状态时注入"])
@@ -186,11 +227,15 @@ Wait --> End(["流水线阶段创建 Lua 状态时注入"])
 **图示来源**
 - `lua_register.h:21-31`
 - `lua_register.cpp:11-40`
+- `lua_policy.h:39-87`
+- `lua_policy.cpp:21-50`
 - `LuaAddFunction.hpp:24-74`
 
 **章节来源**
 - `lua_register.h:1-38`
 - `lua_register.cpp:1-43`
+- `lua_policy.h:1-94`
+- `lua_policy.cpp:1-52`
 - `LuaAddFunction.hpp:1-78`
 
 ### 通用类型系统与 AnyObject 映射
@@ -376,16 +421,21 @@ Result --> End(["返回支撑多边形"])
   - 每个阶段使用独立 Lua 状态
   - 公共类型注册具有 per-state 守卫，避免重复注册
   - 外部注册函数在阶段初始化时注入
+  - **新增**：根据信任级别应用安全策略
 
 ```mermaid
 sequenceDiagram
 participant Pipe as "RunLuaPipeline"
+participant Trust as "ClassifyLuaTrust"
 participant L as "Lua 状态"
 participant Types as "公共类型"
 participant Ctx as "上下文全局"
 participant Script as "预置脚本/脚本文件"
+Pipe->>Trust : 分类脚本来源 (script_path, inline_source)
+Trust-->>Pipe : 返回信任级别
 Pipe->>L : MakeUniqueLuaState()
 Pipe->>L : SetupLuaPipelineEnvironment(...)
+Pipe->>L : OpenStdLibs(L, trust)
 Pipe->>Types : InstallCommonAnyObjectTypes()
 Pipe->>Ctx : InjectContextGlobals(L, ctx)
 Pipe->>Script : 执行 ctx.script
@@ -395,10 +445,118 @@ Pipe->>Script : 加载并执行 ctx.script_file
 **图示来源**
 - `lua_pipeline.cpp:950-994`
 - `LuaCommonTypes.cpp:514-531`
+- `LuaSandbox.hpp:495-518`
+- `LuaSandbox.hpp:537-586`
 
 **章节来源**
 - `lua_pipeline.cpp:950-994`
 - `LuaCommonTypes.cpp:469-531`
+- `LuaSandbox.hpp:495-518`
+
+## Lua 安全沙箱
+
+### 信任分类机制
+Lua 安全沙箱通过两个独立的决策级别来控制脚本权限：
+
+- **进程级策略**：由主机应用程序通过 `HsBaSetLuaPolicy()` 设置，一旦设置后所有后续创建的 Lua 状态都会遵循该策略
+- **脚本来源信任**：在创建 Lua 状态时根据脚本来源进行分类，分为 `Trusted`（受信任）和 `Untrusted`（不受信任）
+
+```mermaid
+flowchart TD
+Start(["脚本执行请求"]) --> CheckPolicy{"进程策略是否为 open?"}
+CheckPolicy --> |是| Trusted["标记为 Trusted"]
+CheckPolicy --> |否| CheckScope{"是否在预设作用域中?"}
+CheckScope --> |是| Trusted
+CheckScope --> |否| CheckInline{"是否有内联源代码?"}
+CheckInline --> |是| Untrusted["标记为 Untrusted"]
+CheckInline --> |否| CheckPreset{"脚本路径是否在预设目录中?"}
+CheckPreset --> |是| Trusted
+CheckPreset --> |否| Untrusted
+Trusted --> ApplyNone["应用 HSBA_LUA_R_NONE"]
+Untrusted --> ApplyPolicy["应用进程策略标志位"]
+```
+
+**图示来源**
+- `LuaSandbox.hpp:495-518`
+- `LuaSandbox.hpp:515-518`
+
+### 策略标志位详解
+策略标志位定义了受限环境中被禁用的功能：
+
+| 标志位 | 值 | 禁用功能 |
+|--------|----|----------|
+| `HSBA_LUA_R_STD` | 1 << 0 | 不打开 os/io/debug/package 库，禁止 shell 访问和动态加载 |
+| `HSBA_LUA_R_FS` | 1 << 1 | 限制 HsBa.readFile/writeFile 到运行工作目录 |
+| `HSBA_LUA_R_PACK` | 1 << 2 | 限制 Zipper/Bit7zZipper 的 AddFile/Save 到运行工作目录 |
+| `HSBA_LUA_R_DB` | 1 << 3 | 不注册 SQLite/MySQL/PostgreSQL 适配器和 ParamStore |
+| `HSBA_LUA_R_DLL` | 1 << 4 | 不注册运行时 DLL 加载器 |
+
+预定义策略组合：
+- `HSBA_LUA_R_STANDARD` = STD | FS | PACK（REST 服务器默认）
+- `HSBA_LUA_R_STRICT` = STANDARD | DB | DLL（最严格模式）
+
+### C ABI 安全配置接口
+进程级安全配置通过以下 C ABI 函数完成：
+
+```c
+// 设置进程级 Lua 策略
+int HsBaSetLuaPolicy(const char* policy, const char* preset_dirs);
+
+// 添加受信任的预设脚本目录
+void HsBaAddLuaPresetDir(const char* dir);
+
+// 标记永不信任的目录
+void HsBaAddLuaDeniedDir(const char* dir);
+
+// 查询当前策略标志位
+int HsBaGetLuaPolicyFlags(void);
+
+// 查询当前策略名称
+const char* HsBaGetLuaPolicyName(void);
+
+// 查询预设目录数量
+int HsBaGetLuaPresetDirCount(void);
+```
+
+策略参数支持：
+- `"open"` / `"none"` / `"off"`：完全开放（默认行为）
+- `"standard"` / `"default"`：标准限制模式
+- `"strict"`：严格限制模式
+- 十进制数值：直接指定标志位组合
+
+### 受限环境行为
+在受限环境中，不受信任的脚本会失去以下能力：
+
+| 功能表面 | 受限脚本行为 | 说明 |
+|----------|--------------|------|
+| `os` / `io` / `debug` / `package` | 不存在（nil） | debug 和 package 与 os 和 io 一起移除 |
+| `require` / `load` / `loadstring` / `dofile` / `loadfile` | 不存在 | 调用会产生 `attempt to call a nil value` 错误 |
+| `HsBa.readFile` / `HsBa.writeFile` | 限制到宿主注册的目录 | 越界访问会抛出可读的 Lua 错误 |
+| `Zipper:AddFile` / `:Save`, `Bit7zZipper:AddFile` / `:Save` | 相同文件域 | 归档条目进出共享同一边界 |
+| `SQLiteAdapter` / `MySQLAdapter` / `PostgreSQLAdapter` / `ParamStore` | 完全不注册 | REST 已有 `/api/params` 通道 |
+| `DllLoader` | strict 模式下不注册 | 编译时 `HSBA_NO_DLL_LOADER` 的运行时对应物 |
+| `HsBa` 业务运算符 | 全部可用 | slice/fill/support/export 是功能而非风险 |
+
+### 预设脚本豁免
+预设脚本目录中的脚本即使在受限进程中也能保持完全访问权限：
+
+- 判定基于解析后的路径（canonical，回退到 weakly_canonical），因此 `..` 转义、相对路径、`/` 与 `\` 和驱动器字母大小写无法将目录外的文件呈现为目录内
+- **内联文本从不被信任**，且与同次运行的脚本路径共享一个解释器，因此较弱源决定
+- **`[upload] dir` 从不作为预设根**：服务器在启动时将其标记为永不信任
+- 预设目录可读但不可写：主机脚本可以加载，运行不能替换它
+- 前置条件：部署必须确保这些目录对低于服务器特权的任何人不可写
+
+**章节来源**
+- `lua_policy.h:17-32`
+- `lua_policy.h:39-87`
+- `lua_policy.cpp:1-52`
+- `LuaSandbox.hpp:51-69`
+- `LuaSandbox.hpp:78-82`
+- `LuaSandbox.hpp:264-338`
+- `LuaSandbox.hpp:352-394`
+- `LuaSandbox.hpp:402-423`
+- `LuaSandbox.hpp:495-518`
+- `LuaSandbox.hpp:537-586`
 
 ## 内存安全与异常处理
 
@@ -524,14 +682,18 @@ return lua_error(L); // 现在可以安全地抛出错误
 - 2D 几何依赖 LuaAdapter 的多边形转换与几何函数
 - 支撑与填充依赖各自的 Lua 接口与 PolygonOperations
 - **新增**：所有绑定函数都依赖 utils 层的内存安全工具
+- **新增**：安全策略依赖 LuaSandbox 的信任分类和策略管理
 
 ```mermaid
 graph LR
 External["外部集成"] --> CABI["DllHsBaSlicer C ABI"]
+External --> Policy["Lua 策略 C ABI"]
 CABI --> Pools["LibHsBaSlicer 注册函数池"]
+Policy --> Sandbox["Lua 安全沙箱"]
 Pools --> Pipeline["流水线执行"]
 Pipeline --> Types["通用类型系统"]
 Pipeline --> Utils["内存安全工具"]
+Pipeline --> Sandbox
 Pipeline --> Geo["2D 几何与多边形适配器"]
 Pipeline --> Support["自定义支撑生成器"]
 Pipeline --> Fill["自定义填充"]
@@ -539,6 +701,7 @@ Pipeline --> Fill["自定义填充"]
 
 **图示来源**
 - `lua_register.h:21-31`
+- `lua_policy.h:39-87`
 - `LuaAddFunction.hpp:24-74`
 - `lua_pipeline.cpp:960-994`
 - `LuaCommonTypes.cpp:514-531`
@@ -546,9 +709,11 @@ Pipeline --> Fill["自定义填充"]
 - `LuaSupport.cpp:113-178`
 - `PolygonFill.hpp:122-136`
 - `LuaNewObject.hpp:43-93`
+- `LuaSandbox.hpp:537-586`
 
 **章节来源**
 - `lua_register.h:1-38`
+- `lua_policy.h:1-94`
 - `LuaAddFunction.hpp:1-78`
 - `lua_pipeline.cpp:950-994`
 - `LuaCommonTypes.cpp:469-531`
@@ -556,6 +721,7 @@ Pipeline --> Fill["自定义填充"]
 - `LuaSupport.cpp:1-282`
 - `PolygonFill.hpp:122-136`
 - `LuaNewObject.hpp:1-222`
+- `LuaSandbox.hpp:1-726`
 
 ## 性能与数据交换
 - 数据交换格式
@@ -574,29 +740,37 @@ Pipeline --> Fill["自定义填充"]
   - 使用 std::array 缓冲区避免动态分配开销
   - guarded() 包装器虽然增加少量函数调用开销，但消除了潜在的内存泄漏风险
   - RAII 模式确保资源在异常情况下也能正确释放
+- **新增**：安全策略性能考虑
+  - 信任分类只在状态创建时进行一次，不影响脚本执行性能
+  - 策略检查通过寄存器戳记实现，避免每次访问都查询全局状态
+  - 预设目录匹配使用规范化路径比较，避免重复解析
 
 ## 调试与故障排除
 - 常见错误来源
   - 脚本语法错误或运行时异常：LuaSupport 抛出 RuntimeError，包含 Lua 错误消息
   - 参数类型不匹配：PolygonOperations 函数校验失败，抛出错误
   - 脚本文件打开失败：RunLuaPipeline 返回错误信息
+  - **新增**：策略违规错误：受限环境中访问被禁用的功能会抛出可读的 Lua 错误
 - 调试建议
   - 在脚本中打印中间结果，或使用 dumpPolygon/dumpPolygons（需启用 HSBA_POLYGON_DUMP）
   - 逐步缩小问题范围：先用简单脚本验证环境，再引入复杂逻辑
   - 检查 config 字段是否正确传入，确保支撑生成器的模式与参数一致
+  - **新增**：检查策略配置，确认脚本来源的信任和受限状态
 - 错误处理机制
   - LuaSupport::Generate 在 load/pcall/函数调用失败时抛出 RuntimeError
   - PolygonOperations 函数在参数校验失败时调用 luaL_error
   - **新增**：所有绑定函数现在使用统一的错误处理模式，提供更一致的错误信息格式
+  - **新增**：策略违规错误包含明确的拒绝原因，便于诊断
 
 **章节来源**
 - `LuaSupport.cpp:131-178`
 - `LuaAdapter.cpp:16-53`
 - `lua_pipeline.cpp:982-994`
 - `LuaNewObject.hpp:43-93`
+- `LuaSandbox.hpp:660-722`
 
 ## 结论
-HsBaSlicer 的 Lua 脚本系统通过清晰的注册机制、稳定的类型映射和丰富的几何操作，为自定义填充、支撑生成与导出提供了灵活而强大的扩展能力。**最新的内存安全改进**解决了长期存在的 longjmp 相关内存泄漏和双重释放问题，通过使用 std::array 缓冲区和 guarded() 包装器，确保了跨平台的异常安全性。理解其生命周期、数据交换格式、错误处理机制和内存安全最佳实践，有助于编写高效、可靠且内存安全的脚本，并在生产环境中稳定运行。
+HsBaSlicer 的 Lua 脚本系统通过清晰的注册机制、稳定的类型映射和丰富的几何操作，为自定义填充、支撑生成与导出提供了灵活而强大的扩展能力。**最新的安全沙箱改进**引入了进程级策略管理和脚本来源信任分类，通过 `HsBaSetLuaPolicy()` C ABI 接口实现了细粒度的权限控制。结合现有的内存安全改进，解决了长期存在的 longjmp 相关内存泄漏和双重释放问题，通过使用 std::array 缓冲区和 guarded() 包装器，确保了跨平台的异常安全性。理解其生命周期、数据交换格式、错误处理机制、安全沙箱机制和内存安全最佳实践，有助于编写高效、可靠且内存安全的脚本，并在生产环境中稳定运行。
 
 ## 附录：Lua API 参考
 
@@ -665,7 +839,7 @@ HsBaSlicer 的 Lua 脚本系统通过清晰的注册机制、稳定的类型映�
 - `LuaCommonTypes.cpp:391-435`
 - `LuaCommonTypes.cpp:438-531`
 
-### 内存安全工具（新增）
+### 内存安全工具
 - guarded<Worker>()：安全的错误抛出包装器
 - raise_lua_error(L, fmt, ...)：异常安全的错误抛出
 - raise_lua_error_with_where(L, fmt, ...)：带位置信息的错误抛出
@@ -675,3 +849,15 @@ HsBaSlicer 的 Lua 脚本系统通过清晰的注册机制、稳定的类型映�
 **章节来源**
 - `LuaNewObject.hpp:43-137`
 - `LuaNewObject.hpp:167-191`
+
+### Lua 安全策略 C ABI
+- `HsBaSetLuaPolicy(policy, preset_dirs)`：设置进程级 Lua 策略
+- `HsBaAddLuaPresetDir(dir)`：添加受信任的预设脚本目录
+- `HsBaAddLuaDeniedDir(dir)`：标记永不信任的目录
+- `HsBaGetLuaPolicyFlags()`：查询当前策略标志位
+- `HsBaGetLuaPolicyName()`：查询当前策略名称
+- `HsBaGetLuaPresetDirCount()`：查询预设目录数量
+
+**章节来源**
+- `lua_policy.h:39-87`
+- `lua_policy.cpp:21-50`
